@@ -115,9 +115,12 @@ Measured JS↔Rust parity on release builds:
 
 ## Roadmap
 
-- **Publish packages:** Release `websift-core` to crates.io and `@light-merlin-dark/websift` to npm.
-- **Hybrid SPA/challenge fallback:** Add an optional remote extraction fallback (e.g., Exa Contents API or headless browser) when local static HTML extraction detects an empty client-rendered SPA shell or bot-challenge page.
-- **Close documented eval gaps:** Expand domain-disjoint evaluation datasets to improve `product`-page F1 (`76.2%` vs `80.2%` baseline) and native Rust CJK tokenization.
+Websift v0.1.0 proves that a 48.5 KB quantized GBDT model in pure Rust can reach **86.5% F1** on blind `wcxb/test/` in **0.069 ms** — trained on only **1,034 clean domain-disjoint pages** with **8 of 10 forests** (`article`, `title`, `date`, `author`, `author2`, `presence`, `table`, `brief`) still using untouched upstream weights. The next milestones target the biggest measurable gaps:
+
+1. **10× larger, leak-audited training & eval corpus:** Expand beyond the 1,034-page clean WCXB split into a broader, strictly domain-disjoint dataset covering underserved page types (`listing` 62.7% F1, `collection` 64.3%, `product` 76.2%, `forum` 78.1%, `service` 78.8%) and non-English web pages, with automated challenge/SPA/grounding filtering.
+2. **Retrain all 10 forests (close the 54.3% All-Four metadata gap):** Retrain `author` (76.2%), `date` (80.1%), `title` (87.9%), and `table` forests alongside `body` and `edge` to lift end-to-end 4-field accuracy while staying within a sub-100 KB quantized footprint and <0.2 ms CPU latency.
+3. **Architecture & multilingual experiments:** Evaluate compact feature-engineering and model improvements from current web-extraction literature, plus stronger native Rust CJK tokenization (closing the gap with `Intl.Segmenter`) and expanded multilingual benchmarks beyond the current 9-locale regression suite.
+4. **Package distribution & ecosystem:** Publish `websift-core` to crates.io, `@light-merlin-dark/websift` to npm, and Python bindings to PyPI, plus clean failure signaling for JS-only SPA shells and bot-challenged pages so downstream pipelines can route those pages to a browser or remote extraction API.
 
 ## Prior Work & Attribution
 
