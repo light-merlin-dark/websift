@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Why we batched our writes | Example Engineering</title>
+  <meta property="og:type" content="article">
+  <meta name="author" content="Tae Kim">
+  <meta property="article:published_time" content="2026-05-04T10:00:00Z">
+</head>
+<body>
+  <nav><a href="/">Home</a> <a href="/jobs">Careers</a></nav>
+  <article>
+    <h1>Why we batched our writes</h1>
+    <p class="byline">By <a rel="author" href="/authors/tae">Tae Kim</a></p>
+    <time datetime="2026-05-04">May 4, 2026</time>
+    <p>Our crawler used to write one row per request. Most of its time went into waiting for the database to reply.</p>
+    <p>We grouped the rows into batches of 100. The same worker could now save a hundred articles in a single round trip.</p>
+  </article>
+  <footer><a href="/share">Post on LinkedIn</a></footer>
+</body>
+</html>

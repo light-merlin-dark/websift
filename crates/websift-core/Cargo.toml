@@ -1,0 +1,9 @@
+[package]
+name = "websift-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/light-merlin-dark/websift"
+description = "Zero-dependency pure-Rust HTML main-content and 4-field metadata extractor"
+keywords = ["html", "extraction", "readability", "rust", "lightgbm"]
+categories = ["parsing", "text-processing", "web-programming"]

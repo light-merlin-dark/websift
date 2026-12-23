@@ -1,0 +1,6 @@
+target/
+node_modules/
+.DS_Store
+benchmarks/datasets/
+__pycache__/
+*.pyc

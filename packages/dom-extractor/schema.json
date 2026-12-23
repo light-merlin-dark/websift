@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Webxtract article",
+  "type": "object",
+  "properties": {
+    "modelVersion": {
+      "type": "string"
+    },
+    "isArticle": {
+      "type": "boolean"
+    },
+    "isArticleConfidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "authors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "publishedAt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "publishedAtRaw": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "bodyText": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "titleConfidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "bylineConfidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "publishedAtConfidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "bodyConfidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "authorConfidences": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    },
+    "bodyBlockIds": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "authorPresence": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1
+    }
+  },
+  "required": [
+    "modelVersion",
+    "isArticle",
+    "isArticleConfidence",
+    "title",
+    "authors",
+    "publishedAt",
+    "publishedAtRaw",
+    "bodyText",
+    "titleConfidence",
+    "bylineConfidence",
+    "publishedAtConfidence",
+    "bodyConfidence",
+    "authorConfidences",
+    "bodyBlockIds",
+    "authorPresence"
+  ],
+  "additionalProperties": false
+}

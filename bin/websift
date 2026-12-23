@@ -1,0 +1,216 @@
+#!/usr/bin/env node
+/**
+ * websift — fast, zero-LLM local/HTTP HTML main-content and metadata extractor.
+ *
+ * Defaults to `--mode main_content` using `models/tiny-v10c-mc.bin`
+ * (86.5% F1 / 91.2% Precision on blind WCXB test, N=505) and keeps
+ * `--mode article` on stock `models/tiny.bin`.
+ *
+ * Built on prior MIT work by Tae Kim (https://github.com/taehnkim/webxtract).
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+import { extract, extractWithWeights } from "../packages/dom-extractor/dist/index.js";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DEFAULT_MC_WEIGHTS = path.join(REPO_ROOT, "models", "tiny-v10c-mc.bin");
+
+function usage() {
+  return `websift — sub-millisecond, zero-LLM HTML main-content & article extractor
+
+Usage:
+  websift <url | file | -> [options]
+
+Options:
+  --mode <main_content|article>   Extraction mode (default: main_content)
+  --format <text|markdown|json>   Output format (default: text)
+  --url <canonical-url>           Source URL hint when reading file/stdin
+  --timeout <ms>                  HTTP fetch timeout in ms (default: 15000)
+  --max-bytes <bytes>             Max HTML byte ceiling (default: 8388608)
+  --weights <path>                Override checkpoint .bin path (main_content mode)
+  -h, --help                      Show this help message
+
+Examples:
+  websift https://example.com/article
+  websift https://example.com/docs --format markdown
+  curl -sL https://example.com | websift - --url https://example.com --format json
+  websift examples/article.html --mode article --format json
+`;
+}
+
+function parseArgs(argv) {
+  const opts = {
+    input: null,
+    mode: "main_content",
+    format: "text",
+    url: null,
+    timeoutMs: 15_000,
+    maxBytes: 8 * 1024 * 1024,
+    weights: null,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--mode") opts.mode = argv[++i];
+    else if (a === "--format") opts.format = argv[++i];
+    else if (a === "--url") opts.url = argv[++i];
+    else if (a === "--timeout") opts.timeoutMs = Number(argv[++i]);
+    else if (a === "--max-bytes") opts.maxBytes = Number(argv[++i]);
+    else if (a === "--weights") opts.weights = argv[++i];
+    else if (!opts.input && (a === "-" || !a.startsWith("-"))) opts.input = a;
+    else throw new Error(`Unknown argument: ${a}`);
+  }
+  return opts;
+}
+
+async function readStdin(maxBytes) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of process.stdin) {
+    total += chunk.length;
+    if (total > maxBytes) throw new Error(`Stdin exceeded max-bytes ceiling (${maxBytes})`);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function fetchHtml(targetUrl, timeoutMs, maxBytes) {
+  const parsed = new URL(targetUrl);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+  }
+  const res = await fetch(parsed.toString(), {
+    headers: {
+      "User-Agent": "websift-cli/0.1 (+https://github.com/light-merlin-dark/websift)",
+      Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+    },
+    redirect: "follow",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${parsed.toString()}`);
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (ct && !ct.includes("html") && !ct.includes("xml") && !ct.includes("text/plain")) {
+    throw new Error(`Refusing non-HTML content-type: ${ct}`);
+  }
+  const contentLength = Number(res.headers.get("content-length") || 0);
+  if (contentLength > maxBytes) throw new Error(`Response exceeds max-bytes ceiling (${maxBytes})`);
+  const reader = res.body?.getReader();
+  if (!reader) return { html: "", finalUrl: res.url || parsed.toString() };
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) throw new Error(`Response exceeded max-bytes ceiling (${maxBytes})`);
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return {
+    html: Buffer.concat(chunks).toString("utf8"),
+    finalUrl: res.url || parsed.toString(),
+  };
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.help || !opts.input) {
+    process.stdout.write(usage());
+    process.exit(opts.help ? 0 : 2);
+  }
+  if (opts.mode !== "main_content" && opts.mode !== "article") {
+    throw new Error(`Invalid --mode: ${opts.mode} (expected main_content or article)`);
+  }
+  if (opts.format !== "text" && opts.format !== "markdown" && opts.format !== "json") {
+    throw new Error(`Invalid --format: ${opts.format} (expected text, markdown, or json)`);
+  }
+  if (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs <= 0) {
+    throw new Error(`Invalid --timeout: ${opts.timeoutMs}`);
+  }
+  if (!Number.isFinite(opts.maxBytes) || opts.maxBytes <= 0) {
+    throw new Error(`Invalid --max-bytes: ${opts.maxBytes}`);
+  }
+
+  let html = "";
+  let sourceUrl = opts.url;
+  if (opts.input === "-") {
+    html = await readStdin(opts.maxBytes);
+  } else if (/^https?:\/\//i.test(opts.input)) {
+    const fetched = await fetchHtml(opts.input, opts.timeoutMs, opts.maxBytes);
+    html = fetched.html;
+    sourceUrl = sourceUrl || fetched.finalUrl;
+  } else {
+    if (!fs.existsSync(opts.input)) throw new Error(`File not found: ${opts.input}`);
+    const stat = fs.statSync(opts.input);
+    if (stat.size > opts.maxBytes) throw new Error(`File exceeds max-bytes ceiling (${opts.maxBytes})`);
+    html = fs.readFileSync(opts.input, "utf8");
+  }
+
+  if (!html.trim()) throw new Error("Empty HTML input");
+
+  const extractFormat = opts.format === "text" ? "text" : "markdown";
+  const t0 = performance.now();
+  let result;
+  let modelLabel = "tiny-v9-stock";
+  if (opts.mode === "main_content") {
+    const weightsPath = opts.weights ? path.resolve(opts.weights) : DEFAULT_MC_WEIGHTS;
+    if (fs.existsSync(weightsPath)) {
+      const weightBytes = fs.readFileSync(weightsPath);
+      result = extractWithWeights(html, weightBytes, {
+        url: sourceUrl,
+        mode: "main_content",
+        format: extractFormat,
+      });
+      modelLabel = path.basename(weightsPath);
+    } else if (opts.weights) {
+      throw new Error(`Weights file not found: ${weightsPath}`);
+    } else {
+      result = await extract(html, { url: sourceUrl, mode: "main_content", format: extractFormat });
+    }
+  } else {
+    result = await extract(html, { url: sourceUrl, mode: "article", format: extractFormat });
+  }
+  const ms = Math.round((performance.now() - t0) * 100) / 100;
+
+  if (opts.format === "json") {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          mode: opts.mode,
+          model: modelLabel,
+          url: sourceUrl || null,
+          isArticle: Boolean(result.isArticle),
+          title: result.title ?? null,
+          authors: result.authors ?? [],
+          publishedAt: result.publishedAt ?? null,
+          bodyText: result.bodyText ?? null,
+          markdown: result.markdown ?? result.bodyText ?? null,
+          ms,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return;
+  }
+
+  const output = opts.format === "markdown" ? (result.markdown ?? result.bodyText ?? "") : (result.bodyText ?? "");
+  if (!output.trim()) {
+    process.stderr.write("websift: no content extracted\n");
+    process.exit(1);
+  }
+  process.stdout.write(output.endsWith("\n") ? output : output + "\n");
+}
+
+main().catch((err) => {
+  process.stderr.write(`websift: ${err instanceof Error ? err.message : String(err)}\n`);
+  process.exit(1);
+});

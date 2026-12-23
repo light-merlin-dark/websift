@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/websift-core"]
+resolver = "2"
