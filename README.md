@@ -113,6 +113,12 @@ Measured JS↔Rust parity on release builds:
 - The `std`-only Rust CJK tokenizer approximates `Intl.Segmenter`; rare edge cases may differ on unspaced CJK text outside the tested suites.
 - Downloaded public benchmark HTML (`benchmarks/datasets/`) is intentionally excluded from this repository.
 
+## Roadmap
+
+- **Publish packages:** Release `websift-core` to crates.io and `@light-merlin-dark/websift` to npm.
+- **Hybrid SPA/challenge fallback:** Add an optional remote extraction fallback (e.g., Exa Contents API or headless browser) when local static HTML extraction detects an empty client-rendered SPA shell or bot-challenge page.
+- **Close documented eval gaps:** Expand domain-disjoint evaluation datasets to improve `product`-page F1 (`76.2%` vs `80.2%` baseline) and native Rust CJK tokenization.
+
 ## Prior Work & Attribution
 
 - **Original Foundation:** Built on Tae Kim's MIT-licensed [`taehnkim/webxtract`](https://github.com/taehnkim/webxtract). Thank you to Tae Kim for designing the compact feature schema and quantized GBDT architecture.

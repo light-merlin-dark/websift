@@ -1,10 +1,13 @@
 {
-  "name": "webxtract",
-  "version": "0.0.3",
-  "author": "Tae Kim <https://taekim.dev>",
+  "name": "@light-merlin-dark/websift",
+  "version": "0.1.0",
+  "author": "Robert E. Beckner III (Merlin) <https://rbeckner.com>",
+  "contributors": [
+    "Tae Kim <https://taekim.dev> (original webxtract foundation)"
+  ],
   "type": "module",
   "license": "MIT",
-  "description": "Alpha release. Extract article titles, authors, dates and body text from HTML on CPU.",
+  "description": "Sub-millisecond, zero-dependency HTML main-content and 4-field metadata extractor (MIT)",
   "publishConfig": {
     "access": "public"
   },
@@ -21,11 +24,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/taehnkim/webxtract.git"
+    "url": "git+https://github.com/light-merlin-dark/websift.git"
   },
-  "homepage": "https://webxtract.taekim.dev",
+  "homepage": "https://github.com/light-merlin-dark/websift#readme",
   "bugs": {
-    "url": "https://github.com/taehnkim/webxtract/issues"
+    "url": "https://github.com/light-merlin-dark/websift/issues"
   },
   "engines": {
     "node": ">=20"
