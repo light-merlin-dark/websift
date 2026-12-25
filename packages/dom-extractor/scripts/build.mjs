@@ -42,13 +42,13 @@ fs.mkdirSync(siteDir, { recursive: true });
 
 // Preserve the exact HTML entity lookup table. Its base64 representation
 // compresses poorly with gzip. Decode this static data once at module load.
+const entitiesDecodeUrl = pathToFileURL(path.join(entities, "dist/esm/decode.js")).href;
 const compactEntities = {
   name: "compact-entities",
   setup(b) {
-    b.onLoad({ filter: /[/\\]generated[/\\]decode-data-html\.js$/ }, async ({path: file}) => {
-      const { htmlDecodeTree } = await import(pathToFileURL(file));
-      return generate(htmlDecodeTree, b.initialOptions.platform === "browser");
-    });
+    b.onLoad({ filter: /[/\\]generated[/\\]decode-data-html\.js$/ }, () =>
+      generate(b.initialOptions.platform === "browser", entitiesDecodeUrl),
+    );
   },
 };
 

@@ -7,7 +7,9 @@ mod rankers;
 mod dates;
 mod json;
 mod engine;
+mod frontmatter;
 pub use engine::{body_matrix, extract_with_weights, FullExtractResult};
+pub use frontmatter::with_frontmatter;
 
 pub mod html;
 pub mod prune;
@@ -35,6 +37,7 @@ pub enum OutputFormat {
 pub struct ExtractOptions {
     pub mode: ExtractMode,
     pub format: OutputFormat,
+    pub frontmatter: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

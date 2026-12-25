@@ -59,6 +59,7 @@ let result = extract_with_weights(
     ExtractOptions {
         mode: ExtractMode::MainContent,
         format: OutputFormat::Markdown,
+        frontmatter: false, // set true (or call with_frontmatter for URL fields)
     },
 )?;
 
@@ -72,6 +73,7 @@ if let Some(body) = result.body {
 
 ```bash
 ./bin/websift https://example.com/docs --format markdown
+./bin/websift examples/article.html --format markdown --frontmatter --url https://example.org/blog/batched-writes
 ./bin/websift examples/article.html --format json
 curl -sL https://example.com | ./bin/websift - --url https://example.com --format text
 ```
@@ -88,6 +90,7 @@ const html = fs.readFileSync("./examples/article.html", "utf8");
 const result = extractWithWeights(html, weights, {
   mode: "main_content",
   format: "markdown",
+  frontmatter: true,
 });
 console.log(result.title, result.authors, result.publishedAt, result.markdown);
 ```

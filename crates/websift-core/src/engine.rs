@@ -106,5 +106,12 @@ pub fn extract_with_weights(html:&str,weights:&WeightsBundle,options:ExtractOpti
     let authors=crate::rankers::authors(&doc,&x,w,&s.base,title.as_deref(),&prediction,html)?;
     let date=prediction.iso;
     let author=authors.first().cloned();
-    Ok(FullExtractResult{title,author,authors,date,body,indices,is_article,is_article_confidence:conf,body_confidence})
+    let mut result=FullExtractResult{title,author,authors,date,body,indices,is_article,is_article_confidence:conf,body_confidence};
+    if options.format==OutputFormat::Markdown && options.frontmatter {
+        if let Some(md)=result.body.clone() {
+            let word_source=if !plain.is_empty(){plain}else{md.as_str()};
+            result.body=Some(crate::frontmatter::prepend(&result,None,word_source,&md));
+        }
+    }
+    Ok(result)
 }

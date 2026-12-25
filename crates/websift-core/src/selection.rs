@@ -79,7 +79,72 @@ pub fn choose_blocks(
     if prose.iter().fold(0usize, |n, &i| n.saturating_add(b[i].word_count)) >= 100 {
         out = prose;
     }
-    Ok(collapse_copies(b, &remove_repeated_runs(b, &out)))
+    let deduped = collapse_copies(b, &remove_repeated_runs(b, &out));
+    Ok(trim_peripheral_edges(b, &deduped, p))
+}
+
+fn trim_peripheral_edges(blocks: &[Block], selected: &[usize], scores: &[f64]) -> Vec<usize> {
+    let mut first: Option<usize> = None;
+    let mut last: usize = 0;
+    let mut words: usize = 0;
+    for &i in selected {
+        let b = &blocks[i];
+        if b.word_count < 15
+            || b.link_word_count * 4 >= b.word_count
+            || !b.context.chrome_class_flags.is_empty()
+            || b.context.is_hidden
+        {
+            continue;
+        }
+        if b.tag == "table" {
+            if b.word_count < 80 || scores[i] < 0.7 {
+                continue;
+            }
+        } else if !matches!(b.tag.as_str(), "p" | "div" | "#inline" | "blockquote") || scores[i] < 0.85 {
+            continue;
+        }
+        if first.is_none() {
+            first = Some(i);
+        }
+        last = i;
+        words = words.saturating_add(b.word_count.saturating_sub(b.link_word_count));
+    }
+    let Some(first) = first else {
+        return selected.to_vec();
+    };
+    if words < 80 {
+        return selected.to_vec();
+    }
+    let peripheral = |i: usize, anchor: usize| {
+        let b = &blocks[i];
+        let c = &b.context;
+        let flags = &c.chrome_class_flags;
+        if c.in_nav
+            || c.in_footer
+            || c.in_aside
+            || flags.contains("footer")
+            || flags.contains("sidebar")
+            || flags.contains("menu")
+            || flags.contains("related")
+        {
+            return true;
+        }
+        b.tag == "table"
+            && !c.in_article
+            && b.parent_id != blocks[anchor].parent_id
+            && b.link_count >= 3
+            && b.link_word_count * 2 >= b.word_count
+            && !b.table_semantics
+    };
+    let mut lo = 0;
+    let mut hi = selected.len();
+    while lo < hi && selected[lo] < first && peripheral(selected[lo], first) {
+        lo += 1;
+    }
+    while hi > lo && selected[hi - 1] > last && peripheral(selected[hi - 1], last) {
+        hi -= 1;
+    }
+    selected[lo..hi].to_vec()
 }
 
 // Positions in seen refer to the original selection, not the shortened result.

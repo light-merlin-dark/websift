@@ -68,18 +68,103 @@ fn name_at(s: &str, name: &str) -> bool {
         && !s.as_bytes().get(name.len()).is_some_and(|&b| word(b))
 }
 
+fn has_hidden_input_type(header: &str) -> bool {
+    let bytes = header.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &header[i..];
+        let is_boundary = i == 0 || !word(bytes[i - 1]);
+        if is_boundary && rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("type") {
+            let mut j = i + 4;
+            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'=' {
+                j += 1;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') {
+                    j += 1;
+                }
+                let quote = if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
+                    let q = bytes[j];
+                    j += 1;
+                    Some(q)
+                } else {
+                    None
+                };
+                let val = &header[j..];
+                if val.len() >= 6 && val[..6].eq_ignore_ascii_case("hidden") {
+                    let next = val.as_bytes().get(6).copied();
+                    let ok = match quote {
+                        Some(q) => next == Some(q),
+                        None => matches!(
+                            next,
+                            None | Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'/' | b'>')
+                        ),
+                    };
+                    if ok {
+                        return true;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn is_hidden_state_form(s: &str) -> bool {
+    let has_p = s.split('<').skip(1).any(|v| name_at(v, "p"));
+    if !has_p {
+        return false;
+    }
+    for part in s.split('<').skip(1) {
+        if name_at(part, "button") || name_at(part, "textarea") || name_at(part, "select") {
+            return false;
+        }
+        if name_at(part, "input") {
+            let end = part.find('>').unwrap_or(part.len());
+            if !has_hidden_input_type(&part[5..end]) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn keep_section(tag: &str, s: &str) -> bool {
     if s.split('<').skip(1).any(|v| name_at(v, "article") || name_at(v, "main")) {
         return true;
     }
     match tag {
-        "form" => s.encode_utf16().take(12001).count() > 12000,
+        "form" => s.encode_utf16().take(12001).count() > 12000 || is_hidden_state_form(s),
         "footer" => {
             let lower = s.to_ascii_lowercase();
             ["author", "byline", "ld+json"].iter().any(|v| lower.contains(*v))
         }
         _ => false,
     }
+}
+
+fn find_raw_close(s: &str, tag: &str) -> Option<(usize, usize)> {
+    let prefix_len = 2 + tag.len();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i + prefix_len < bytes.len() {
+        if bytes[i] == b'<' && bytes[i + 1] == b'/' {
+            let cand = &s[i + 2..i + prefix_len];
+            if cand.eq_ignore_ascii_case(tag) {
+                let mut j = i + prefix_len;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'>' {
+                    return Some((i, j + 1));
+                }
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 // Bound rescans of malformed tags with overlapping quoted strings. A budget
@@ -135,13 +220,16 @@ fn process(html: &str, prune: bool) -> Option<String> {
             if closing {
                 continue;
             }
-            // The reference searches for a literal lowercase raw-text end.
-            let end = match tag {
-                "script" => "</script>",
-                "style" => "</style>",
-                _ => "-->",
+            let (close, close_end) = match tag {
+                "script" | "style" => {
+                    let (rel_start, rel_end) = find_raw_close(&html[cursor..], tag)?;
+                    (cursor + rel_start, cursor + rel_end)
+                }
+                _ => {
+                    let rel = html[cursor..].find("-->")?;
+                    (cursor + rel, cursor + rel + 3)
+                }
             };
-            let close = cursor + html[cursor..].find(end)?;
             if active.is_empty() && !html[open..cursor].to_ascii_lowercase().contains("ld+json") {
                 if tag == "script" && pairs.len() <= MAX_PAIRS {
                     if let Some((src, dst)) = call(&html[cursor..close]) {
@@ -155,10 +243,10 @@ fn process(html: &str, prune: bool) -> Option<String> {
                 }
                 if prune {
                     out.push_str(&html[copied..open]);
-                    copied = close + end.len();
+                    copied = close_end;
                 }
             }
-            cursor = close + end.len();
+            cursor = close_end;
         } else if active.is_empty() {
             if !closing && !html[open..cursor].ends_with("/>") {
                 active = tag;
@@ -387,10 +475,25 @@ mod tests {
 
     #[test]
     fn rollback_all_edits_on_incomplete_region() {
-        for tail in ["<!--", "<style>", "<script>x</SCRIPT>", "<nav><nav/></nav>"] {
+        for tail in ["<!--", "<style>", "<script>unfinished", "<nav><nav/></nav>"] {
             let s = format!("{SLOT}{SRC}{CALL}<aside>noise</aside>{tail}");
             assert_eq!(trim_page(&s), s);
         }
+    }
+
+    #[test]
+    fn mixed_case_raw_tags_and_hidden_state_forms() {
+        let data = r#"<script type="application/ld+json">{"name":"Water"}</SCRIPT>"#;
+        let html = format!(r#"<SCRIPT>head()</Script >{data}<Style>x{{}}</STYLE><p>Body</p><style>y{{}}</style><script>tail()</script>"#);
+        assert_eq!(trim_page(&html), format!("{data}<p>Body</p>"));
+        assert_eq!(trim_page("<script>unfinished"), "<script>unfinished");
+
+        let form = r#"<form><input type="hidden" name="view"><p>Story text</p></form>"#;
+        let form_unquoted = r#"<form><input type=HIDDEN name="view"><p>Story</p></form>"#;
+        let search = r#"<form><p>Search the archive</p><input name="q"></form>"#;
+        let bad_type = r#"<form><p>Search</p><input type="hidden-foo"></form>"#;
+        assert_eq!(trim_page(&format!("{form}{search}")), format!("{form} "));
+        assert_eq!(trim_page(&format!("{form_unquoted}{bad_type}")), format!("{form_unquoted} "));
     }
 
     #[test]

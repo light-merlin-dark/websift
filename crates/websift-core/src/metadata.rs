@@ -20,6 +20,35 @@ pub(crate) struct Metadata {
     pub articles: Vec<Article>,
 }
 fn clean(s: &str) -> String { decode_entities(s).split_whitespace().collect::<Vec<_>>().join(" ") }
+fn is_han(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
+}
+
+fn strip_cjk_underscore(s: &str) -> Option<String> {
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for k in 1..chars.len().saturating_sub(1) {
+        if chars[k].1 == '_' && is_han(chars[k - 1].1) && is_han(chars[k + 1].1) {
+            parts.push(s[start..chars[k].0].trim());
+            start = chars[k].0 + 1;
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    parts.push(s[start..].trim());
+    let first = parts[0];
+    if first.encode_utf16().count() >= 6 && parts[1..].iter().all(|p| {
+        let n = p.encode_utf16().count();
+        (1..=16).contains(&n)
+    }) {
+        Some(first.into())
+    } else {
+        None
+    }
+}
+
 fn strip(s: &str, site: &str) -> String {
     for sep in [" | "," :: "," » "," · "," • "," — "," – "," - "] {
         if let Some((a,b)) = s.rsplit_once(sep) {
@@ -27,7 +56,7 @@ fn strip(s: &str, site: &str) -> String {
             if b.eq_ignore_ascii_case(site) || (b.split_whitespace().count() <= 4 && a.len() > b.len() && (sep == " | " || a.len() > 2*b.len())) { return a.into(); }
         }
     }
-    s.into()
+    strip_cjk_underscore(s).unwrap_or_else(|| s.into())
 }
 fn objects<'a>(v: &'a Value, out: &mut Vec<&'a Value>, ids: &mut HashMap<&'a str,&'a Value>, eligible: bool) {
     match v {
@@ -55,7 +84,7 @@ fn ld(data: &[(bool,Value)]) -> Vec<Article> {
         let mut page = false;
         for ty in v.get("@type").list() {
             match ty.text().rsplit('/').next().unwrap_or("") {
-                "Article"|"BlogPosting"|"NewsArticle"|"TechArticle"|"SocialMediaPosting"|"ScholarlyArticle"|"Report"|"OpinionNewsArticle"|"AnalysisNewsArticle"|"LiveBlogPosting"|"DiscussionForumPosting"|"Posting" => article = true,
+                "Article"|"BlogPosting"|"NewsArticle"|"TechArticle"|"SocialMediaPosting"|"ScholarlyArticle"|"Report"|"OpinionNewsArticle"|"AnalysisNewsArticle"|"AdvertiserContentArticle"|"SatiricalArticle"|"AskPublicNewsArticle"|"BackgroundNewsArticle"|"ReportageNewsArticle"|"ReviewNewsArticle"|"LiveBlogPosting"|"DiscussionForumPosting"|"Posting" => article = true,
                 "WebPage"|"ItemPage"|"CollectionPage" => page = true, _=>(),
             }
         }
@@ -105,8 +134,8 @@ pub(crate) fn extract(doc: &Document) -> Metadata {
                     let key = n.a(attr).trim().to_ascii_lowercase();
                     match key.as_str() {
                         "author"|"authors"|"article:author"|"dc.creator"|"dcterms.creator"|"parsely-author"|"sailthru.author"|"citation_author"|"creator" if m.author.is_empty() && !val.starts_with('/') && !val.contains("://") => m.author.clone_from(&val),
-                        "article:published_time"|"article:published"|"og:published_time"|"datepublished"|"publishdate"|"publish_date"|"pubdate"|"dc.date"|"dc.date.issued"|"dcterms.created"|"dcterms.issued"|"datecreated"|"published_at"|"parsely-pub-date"|"sailthru.date"|"citation_publication_date"|"citation_online_date" => { m.published = true; m.date = m.date.or_else(|| dates::normalize(&val)); }
-                        "article:modified_time"|"article:modified"|"datemodified"|"og:updated_time"|"og:modified_time"|"last-modified"|"dcterms.modified"|"revised" => modified = modified.or_else(|| dates::normalize(&val)),
+                        "article:published_time"|"article:published"|"og:published_time"|"datepublished"|"publishdate"|"publish_date"|"pubdate"|"firstpublishedtime"|"dc.date"|"dc.date.issued"|"dcterms.created"|"dcterms.issued"|"datecreated"|"published_at"|"parsely-pub-date"|"sailthru.date"|"citation_publication_date"|"citation_online_date" => { m.published = true; m.date = m.date.or_else(|| dates::normalize(&val)); }
+                        "article:modified_time"|"article:modified"|"datemodified"|"og:updated_time"|"og:modified_time"|"last-modified"|"lastmodifiedtime"|"dcterms.modified"|"revised" => modified = modified.or_else(|| dates::normalize(&val)),
                         "og:title"|"og:site_name"|"og:type"|"og:url"|"twitter:title" => { map.entry(key).or_insert_with(||val.clone()); }
                         _=>(),
                     }

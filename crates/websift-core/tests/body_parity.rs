@@ -41,7 +41,7 @@ fn body_parity() {
             }
             let ids=out.get("bodyBlockIds").list().iter().map(num).collect::<Vec<_>>();
             for (format,key) in [(OutputFormat::Text,"bodyText"),(OutputFormat::Markdown,"markdown")] {
-                let opts=ExtractOptions{mode,format};
+                let opts=ExtractOptions{mode,format,..Default::default()};
                 let result=extract_with_weights(html,&models[i],opts).unwrap();
                 assert_eq!(result,extract_with_weights(html,&models[i],opts).unwrap(),"replay {name}");
                 assert_eq!(result.is_article,scalar(out.get("isArticle"))=="true","{name} {mode:?}");
@@ -57,7 +57,7 @@ fn body_parity() {
 #[test]
 fn metadata_graph() {
     let html=r##"<head><script type="application/ld+json">{"@graph":[{"@type":"Person","@id":"#p","name":"A. Li"},{"@type":"Article","headline":"A field report","author":{"@id":"#p"},"datePublished":"2025-03-11"}]}</script></head><body><h1>A field report</h1></body>"##;
-    let result=extract_with_weights(html,&WeightsBundle::parse(MC).unwrap(),ExtractOptions{mode:ExtractMode::MainContent,format:OutputFormat::Text}).unwrap();
+    let result=extract_with_weights(html,&WeightsBundle::parse(MC).unwrap(),ExtractOptions{mode:ExtractMode::MainContent,format:OutputFormat::Text,..Default::default()}).unwrap();
     assert_eq!(result.title.as_deref(),Some("A field report"));
     assert_eq!(result.author.as_deref(),Some("A. Li"));
     assert_eq!(result.date.as_deref(),Some("2025-03-11"));
@@ -66,7 +66,7 @@ fn metadata_graph() {
 fn release_latency() {
     if cfg!(debug_assertions) {return;}
     let model=WeightsBundle::parse(MC).unwrap();
-    let opts=ExtractOptions{mode:ExtractMode::MainContent,format:OutputFormat::Text};
+    let opts=ExtractOptions{mode:ExtractMode::MainContent,format:OutputFormat::Text,..Default::default()};
     let run=||extract_with_weights(std::hint::black_box(HTML),&model,opts).unwrap();
     let reference=run();
     let mut samples=Vec::with_capacity(200);

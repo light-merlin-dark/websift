@@ -51,7 +51,7 @@ fn full_parity() {
             let reference = pair.list();
             assert_eq!(reference.len(), 2);
             let js = &reference[j];
-            let run = |format| extract_with_weights(html, &model, ExtractOptions {mode, format}).unwrap();
+            let run = |format| extract_with_weights(html, &model, ExtractOptions {mode, format, ..Default::default()}).unwrap();
             let start = std::time::Instant::now();
             let out = run(OutputFormat::Text);
             let ms = start.elapsed().as_secs_f64() * 1000.;

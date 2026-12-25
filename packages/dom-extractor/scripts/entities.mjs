@@ -1,91 +1,106 @@
-// Lossless transport for the binary trie shipped by entities 7.0.1.
-// Group headers, values, character runs and branch offsets. Sibling offsets
-// are usually close, so store their differences. Keep the decoder unchanged.
+// Store the HTML5 names grouped by replacement, then build a sparse trie.
+// Keep entities' tokenizer, legacy attribute semantics and numeric decoder.
+import { execFileSync } from "node:child_process";
 import { brotliCompressSync, deflateSync } from "node:zlib";
 import assert from "node:assert/strict";
 
-export function packTree(tree) {
-  if (tree.length >= 32768) throw Error("Entity offsets exceed the signed range");
-  const headers = [], values = [], chars = [], offsets = [];
-  for (let i = 0; i < tree.length;) {
-    const start = i, header = tree[i++];
-    const width = header >>> 14, count = (header >>> 7) & 63;
-    const jump = header & 127;
-    if (width === 1) {
-      headers.push(header & 0xe000);
-      values.push(header & 0x1fff);
-      continue;
-    }
-    headers.push(header);
-    if (width === 0 && (header & 8192)) {
-      for (let j = 0; j < (count >> 1); j++) chars.push(tree[i++]);
-      continue;
-    }
-    for (let j = 1; j < width; j++) values.push(tree[i++]);
-    if (!jump) for (let j = 0; j < count; j += 2) chars.push(tree[i++]);
-    let previous = i + count;
-    for (let j = 0; j < count; j++) {
-      // Dense jump tables reserve zero for an empty slot.
-      const ptr = tree[i++] - (jump ? 1 : 0);
-      offsets.push(ptr < 0 ? 32768 : ptr - previous);
-      if (ptr >= start) previous = ptr;
+function restore(text) {
+  const root = {};
+  let point = 0;
+  for (const record of text.split("\0")) {
+    const [prefix] = /^(?:=..|\d*)/.exec(record);
+    const value =
+      prefix[0] === "="
+        ? prefix.slice(1)
+        : String.fromCodePoint((point += Number(prefix) || 1));
+    const keys = record.slice(prefix.length).split(" ");
+    for (const key of keys) {
+      let node = root;
+      for (const c of key) node = node[c] ??= {};
+      node.val = value;
     }
   }
-  const packed = Uint16Array.from([
-    tree.length, headers.length, values.length, chars.length,
-    ...headers, ...values, ...chars, ...offsets,
-  ]);
-  assert.deepEqual(restoreTree(packed), tree);
-  return packed;
-}
-
-// This standalone function also runs once at module initialization.
-export function restoreTree(data) {
-  const tree = new Uint16Array(data[0]);
-  let i = 0, value = 4 + data[1], chars = value + data[2], offset = chars + data[3];
-  for (let k = 4; k < 4 + data[1]; k++) {
-    const start = i, header = data[k], width = header >>> 14;
-    const count = (header >>> 7) & 63, jump = header & 127;
-    if (width === 1) {
-      tree[i++] = header | data[value++];
-      continue;
-    }
-    tree[i++] = header;
-    if (width === 0 && (header & 8192)) {
-      for (let j = 0; j < (count >> 1); j++) tree[i++] = data[chars++];
-      continue;
-    }
-    for (let j = 1; j < width; j++) tree[i++] = data[value++];
-    if (!jump) for (let j = 0; j < count; j += 2) tree[i++] = data[chars++];
-    let previous = i + count;
-    for (let j = 0; j < count; j++) {
-      const delta = data[offset++];
-      const ptr = delta === 32768 ? -1 : (previous + delta) & 65535;
-      tree[i++] = ptr + (jump ? 1 : 0);
-      if (ptr >= start) previous = ptr;
-    }
-  }
-  return tree;
-}
-
-export function generate(tree, browser) {
-  const packed = packTree(tree);
-  if (browser) {
-    const encoded = deflateSync(packed, { level: 9 }).toString("base64");
-    return { contents: `
-      const data = Uint8Array.from(atob("${encoded}"), c => c.charCodeAt(0));
-      const stream = new Response(data).body.pipeThrough(new DecompressionStream("deflate"));
-      export const htmlDecodeTree = (${restoreTree.toString()})(
-        new Uint16Array(await new Response(stream).arrayBuffer())
-      );
-    ` };
-  }
-  const encoded = brotliCompressSync(packed).toString("base64");
-  return { contents: `
-    import { brotliDecompressSync } from "node:zlib";
-    const raw = brotliDecompressSync(Buffer.from("${encoded}", "base64"));
-    export const htmlDecodeTree = (${restoreTree.toString()})(
-      new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2)
+  const tree = [];
+  function visit(n) {
+    const value = n.val || "";
+    const keys = Object.keys(n)
+      .filter((k) => k !== "val")
+      .sort();
+    const at = tree.length;
+    tree.push(
+      ((value.length ? value.length + 1 : 0) << 14) | (keys.length << 7),
     );
-  ` };
+    for (let i = 0; i < value.length; i++) tree.push(value.charCodeAt(i));
+    for (let i = 0; i < keys.length; i += 2) {
+      tree.push(keys[i].charCodeAt(0) | (keys[i + 1]?.charCodeAt(0) << 8));
+    }
+    const pointers = tree.length;
+    tree.length += keys.length;
+    keys.forEach((key, i) => (tree[pointers + i] = visit(n[key])));
+    return at;
+  }
+  visit(root);
+  if (tree.length >= 65536) throw RangeError("Entity trie exceeds Uint16 range");
+  return Uint16Array.from(tree);
+}
+
+export async function generate(browser, decodeModuleUrl) {
+  const { decodeHTMLStrict, decodeHTML, EntityDecoder, DecodingMode } =
+    await import(decodeModuleUrl);
+  const html5 = JSON.parse(
+    execFileSync("python3", [
+      "-c",
+      "import json,html.entities;print(json.dumps(html.entities.html5))",
+    ]),
+  );
+  const groups = new Map();
+  for (const [name, value] of Object.entries(html5).sort()) {
+    if (!groups.has(value)) groups.set(value, []);
+    groups.get(value).push(name);
+  }
+  // Sort by code point so adjacent replacements need no payload. Entity
+  // names start with a letter. Two-code-point expansions use a literal pair.
+  let previous = 0;
+  const text = [...groups]
+    .sort(([a], [b]) => a.codePointAt(0) - b.codePointAt(0))
+    .map(([value, names]) => {
+      const point = value.codePointAt(0);
+      let prefix = "=" + value;
+      if (String.fromCodePoint(point) === value) {
+        prefix = point === previous + 1 ? "" : String(point - previous);
+        previous = point;
+      }
+      return prefix + names.join(" ");
+    })
+    .join("\0");
+  const tree = restore(text);
+  for (const [name, value] of Object.entries(html5)) {
+    let s = "";
+    const decoder = new EntityDecoder(
+      tree,
+      (c) => (s += String.fromCodePoint(c)),
+    );
+    decoder.startEntity(DecodingMode.Legacy);
+    if (decoder.write(name, 0) < 0) decoder.end();
+    assert.equal(s, value, name);
+    assert.equal(
+      (name.endsWith(";") ? decodeHTMLStrict : decodeHTML)("&" + name),
+      value,
+      name,
+    );
+  }
+  const packed = (
+    browser
+      ? deflateSync(Buffer.from(text), { level: 9 })
+      : brotliCompressSync(Buffer.from(text))
+  ).toString("base64");
+  return {
+    contents:
+      (browser
+        ? `const stream=new Response(Uint8Array.from(atob("${packed}"),c=>c.charCodeAt(0))).body.pipeThrough(new DecompressionStream("deflate"));
+const text=await new Response(stream).text();`
+        : `import {brotliDecompressSync} from "node:zlib";
+const text=brotliDecompressSync(Buffer.from("${packed}","base64")).toString();`) +
+      `\nexport const htmlDecodeTree=(${restore.toString()})(text);`,
+  };
 }

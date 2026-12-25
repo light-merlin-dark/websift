@@ -126,7 +126,7 @@ fn selected_indices_and_both_renderers_match_js() {
         let mode = if r[1] == "true" { ExtractMode::MainContent } else { ExtractMode::Article };
         for (format, col) in [(OutputFormat::Text, 5), (OutputFormat::Markdown, 6)] {
             let result = extract_scored(&blocks, &scores(&r[2]), 0.5, Some(&scores(&r[3])),
-                ExtractOptions { mode, format }).unwrap();
+                ExtractOptions { mode, format, ..Default::default() }).unwrap();
             let indices = result.indices.iter().map(usize::to_string).collect::<Vec<_>>().join(",");
             assert_eq!(indices, r[4], "{mode:?}: {}", r[0]);
             assert_eq!(result.body.unwrap_or_default(), r[col], "{mode:?}: {}", r[0]);

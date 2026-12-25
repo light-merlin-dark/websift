@@ -17,7 +17,7 @@
 ["<head><title>not body</title></head><body><!--skip--><style>p{}</style><script>bad()</script><p>a<br>b<img src=\"a\"></p></body>","p","a\nb",2,0,0,2,false,false,false,false,false,"",""],
 ["<p>first<p>second<ul><li>A<li>B</ul>","p","first",1,0,0,1,false,false,false,false,false,"","","p","second",1,0,0,1,false,false,false,false,false,"","","li","A",1,0,0,2,false,false,false,false,false,"","","li","B",1,0,0,2,false,false,false,false,false,"",""],
 ["<p><a href=\"https://example.org\">link</a> and <a href=\"//external\">bare</a></p>","p","link and bare",3,2,2,1,false,false,false,false,false,"",""],
-["<p><textarea>1 &lt; 2 &amp; 3</textarea></p><p>ok &eacute; &nbsp; &mdash; &#x80;</p>","p","1 &lt; 2 &amp; 3",5,0,0,1,false,false,false,false,false,"","","p","ok é — €",4,0,0,1,false,false,false,false,false,"",""],
+["<p><textarea>1 &lt; 2 &amp; 3</textarea></p><p>ok &eacute; &nbsp; &mdash; &#x80;</p>","p","ok é — €",4,0,0,1,false,false,false,false,false,"",""],
 ["<div role=\"navigation\"><header class=\"heroOverlay\"><p>Inside</p></header></div>","p","Inside",1,0,0,3,true,true,false,false,false,"",""],
 ["<article><p class=\"postBody\"><span hidden>H</span> visible</p><p aria-hidden=\"true\">off</p></article>","p","H visible",2,0,0,2,false,false,false,true,false,"","post-content","p","off",1,0,0,2,false,false,false,true,true,"",""],
 ["<footer role=\"contentinfo\"><p class=\"author byline\">Writer</p></footer>","p","Writer",1,0,0,2,false,false,true,false,false,"","author,byline"],

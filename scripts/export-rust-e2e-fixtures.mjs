@@ -1,7 +1,7 @@
 import { extractWithWeights } from '../packages/dom-extractor/dist/index.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 const stock = readFileSync('packages/dom-extractor/weights/tiny.bin');
-const mc = readFileSync('benchmarks/models/tiny-v10c-mc.bin');
+const mc = readFileSync('crates/websift-core/weights/tiny-v10c-mc.bin');
 
 // The TSV contains human labels, not model predictions. Keep it immutable.
 const dir = 'crates/websift-core/tests/fixtures';

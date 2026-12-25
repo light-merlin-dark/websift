@@ -34,7 +34,10 @@ export async function extract(html, options = {}) {
     modelVersion,
     ...extractWithBundle(html, getLimits(), {
       url: options?.url ?? null,
+      mode: options?.mode ?? "article",
+      format: options?.format ?? "text",
       trace: Boolean(options?.trace),
+      frontmatter: Boolean(options?.frontmatter),
     }),
   };
 }

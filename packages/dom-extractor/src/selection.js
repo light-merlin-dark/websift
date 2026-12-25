@@ -1,3 +1,5 @@
+import { hasTableSemantics } from "./html-tree.js";
+
 // Keep high-scoring paragraphs. Distant fragments after an article often
 // belong to unrelated cards. Avoid suppressing a second strong prose region.
 export function chooseBlocks(b, p, cut, span, mc = false) {
@@ -55,7 +57,8 @@ export function chooseBlocks(b, p, cut, span, mc = false) {
     });
     const words = prose.reduce((n, i) => n + b[i].wordCount, 0);
     const keep = words >= 100 ? prose : out;
-    return collapseCopies(b, removeRepeatedRuns(b, keep));
+    const deduped = collapseCopies(b, removeRepeatedRuns(b, keep));
+    return trimPeripheralEdges(b, deduped, p);
   }
   // A whole short story can be one block, surrounded by comments.
   const prose = b.findIndex(
@@ -66,6 +69,51 @@ export function chooseBlocks(b, p, cut, span, mc = false) {
       !v.context.chromeClassFlags.size,
   );
   return prose < 0 ? out : [prose];
+}
+
+// Only trim consecutive peripheral blocks at the two ends of the selection.
+// Never split an article at an internal menu or a gap between sections.
+export function trimPeripheralEdges(blocks, selected, scores) {
+  let first = -1, last = -1, words = 0;
+  for (const i of selected) {
+    const b = blocks[i];
+    if (
+      b.wordCount < 15 ||
+      b.linkWordCount * 4 >= b.wordCount ||
+      b.context.chromeClassFlags?.size ||
+      b.isHidden
+    ) continue;
+    if (b.tag === "table") {
+      if (b.wordCount < 80 || scores[i] < 0.7) continue;
+    } else if (!/^(p|div|#inline|blockquote)$/.test(b.tag) || scores[i] < 0.85) {
+      continue;
+    }
+    if (first < 0) first = i;
+    last = i;
+    words += b.wordCount - b.linkWordCount;
+  }
+  if (words < 80) return selected;
+
+  const peripheral = (i, anchor) => {
+    const b = blocks[i], n = b.element, c = b.context;
+    const flags = c.chromeClassFlags;
+    if (
+      c.inNav || c.inFooter || c.inAside ||
+      flags.has("footer") || flags.has("sidebar") ||
+      flags.has("menu") || flags.has("related")
+    ) return true;
+    return b.tag === "table" &&
+      !c.inArticle &&
+      n.parent !== blocks[anchor].element.parent &&
+      b.linkCount >= 3 &&
+      b.linkWordCount * 2 >= b.wordCount &&
+      !hasTableSemantics(n);
+  };
+
+  let lo = 0, hi = selected.length - 1;
+  while (lo < selected.length && selected[lo] < first && peripheral(selected[lo], first)) lo++;
+  while (hi >= lo && selected[hi] > last && peripheral(selected[hi], last)) hi--;
+  return lo || hi + 1 < selected.length ? selected.slice(lo, hi + 1) : selected;
 }
 
 // A second desktop or mobile rendering can be hundreds of blocks away.

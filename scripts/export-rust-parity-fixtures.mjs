@@ -38,7 +38,7 @@ function scorers(bytes) {
 }
 const scores = [];
 for (const path of ['packages/dom-extractor/weights/tiny.bin',
-  ...['c', 'd', 'e'].map(v => 'benchmarks/models/tiny-v10' + v + '-mc.bin')]) {
+  ...['c', 'd', 'e'].map(v => 'crates/websift-core/weights/tiny-v10' + v + '-mc.bin')]) {
   const models = scorers(readFileSync(path));
   for (let seed = 0; seed < 32; seed++) {
     const x = Float32Array.from({ length: 512 }, (_, j) => seed < 3 ? seed - 1 :

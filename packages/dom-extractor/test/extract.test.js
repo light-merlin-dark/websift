@@ -387,3 +387,118 @@ test('v10e prefers cleaned cooked posts and bounds long threads', () => {
   assert.equal(got.bodyText, 'Answer\n\nReply');
   assert.equal(got.markdown, got.bodyText);
 });
+
+import { parseHtml, extractBlocks } from "../src/html-tree.js";
+import { parseDateString } from "../src/dates.js";
+import { trimPeripheralEdges } from "../src/selection.js";
+
+test("pruner handles mixed-case raw-text close tags and hidden-state forms", () => {
+  const data = '<script type="application/ld+json">{"name":"Water"}</SCRIPT>';
+  const html = `<SCRIPT>head()</Script >${data}<Style>x{}</STYLE><p>Body</p><style>y{}</style><script>tail()</script>`;
+  assert.equal(trimPage(html), `${data}<p>Body</p>`);
+  assert.equal(trimPage("<script>unfinished"), "<script>unfinished");
+
+  const form = '<form><input type="hidden" name="view"><p>Story text</p></form>';
+  const search = '<form><p>Search the archive</p><input name="q"></form>';
+  const badType = '<form><p>Search</p><input type="hidden-foo"></form>';
+  assert.equal(trimPage(form + search + badType), form + "  ");
+});
+
+test("parser recovers unclosed head, stray body/html closes, CJK spacing, and anti-FOUC visibility:hidden", () => {
+  const blocks = extractBlocks(parseHtml("<p>河流与森林</p><p>河流<strong>与</strong>森林</p><p>阅读 <a href='/'>河流与森林</a> 报告</p>"));
+  assert.equal(blocks[0].text, "河流与森林");
+  assert.equal(blocks[1].text, "河流与森林");
+  assert.equal(blocks[2].text, "阅读 河流与森林 报告");
+
+  const unclosed = extractBlocks(parseHtml("<head><title>River</title><center><p>At station 2 the water stayed calm.</p></center>"));
+  assert.equal(unclosed.length, 1);
+  assert.match(unclosed[0].text, /At station 2/);
+
+  const stray = extractBlocks(parseHtml("<body><p>First.</p></body></html><p>Second.</p>"));
+  assert.equal(stray.length, 2);
+  assert.equal(stray[1].text, "Second.");
+
+  const sentence = "研究团队在不同季节收集了河流的水样，并且记录了降雨前后的变化。";
+  const paras = Array.from({ length: 6 }, (_, i) => `<p>第${i + 1}段，${sentence}${sentence}</p>`).join("");
+  const doc = parseHtml(`<div style="visibility:hidden">${paras}<div hidden>Private</div><div style="display:none">Closed</div><div aria-hidden="true">Hidden</div></div>`);
+  const divs = doc.findAll("div");
+  assert.equal(divs[0].context.isHidden, false);
+  assert.ok(divs.slice(1).every((n) => n.context.isHidden));
+
+  for (const attr of ['hidden', 'aria-hidden="true"', 'role="dialog"', 'role="tabpanel"']) {
+    const d = parseHtml(`<div ${attr} style="visibility:hidden">${paras}</div>`);
+    assert.equal(d.find("div").context.isHidden, true, attr);
+  }
+  const dVis = parseHtml(`${paras}<div style="visibility:hidden">${paras}</div>`);
+  assert.equal(dVis.find("div").context.isHidden, true);
+});
+
+test("dates and metadata handle Slavic months, hyphenated ISO, month-year, effective dates, and CJK title suffix", async () => {
+  assert.equal(parseDateString("17 березня 2025")?.iso, "2025-03-17");
+  assert.equal(parseDateString("17 марта 2025")?.iso, "2025-03-17");
+  assert.equal(parseDateString("2025-03-17-14:30:00")?.iso, "2025-03-17");
+  assert.equal(parseDateString("January 2012")?.iso, "2012-01-01");
+  assert.equal(parseDateString("2024년 2월 29일")?.iso, "2024-02-29");
+  assert.equal(parseDateString("发布日期：2025年7月11日（自2026年2月1日起施行）")?.iso, "2025-07-11");
+  assert.equal(parseDateString("施行日期：2026年2月1日 发布日期：2025年7月11日")?.iso, "2025-07-11");
+  assert.equal(parseDateString("本规定自2026年2月1日起施行。"), null);
+
+  const sentence = "研究团队在不同季节收集了河流的水样，并且记录了降雨前后的变化。";
+  const paras = Array.from({ length: 6 }, (_, i) => `<p>第${i + 1}段，${sentence}${sentence}</p>`).join("");
+  const res = await extract(
+    `<html><head><title>春季水文调查的初步结果_新华网</title><meta name="firstpublishedtime" content="2025-04-01"><script type="application/ld+json">{"@type":"AdvertiserContentArticle","headline":"春季水文调查的初步结果","datePublished":"2025-04-01"}</script></head><body><article>${paras}</article></body></html>`,
+    { mode: "main_content" },
+  );
+  assert.equal(res.title, "春季水文调查的初步结果");
+  assert.equal(res.publishedAt, "2025-04-01");
+});
+
+test("trimPeripheralEdges drops detached nav/footer/link-tables while keeping prose and semantic tables", () => {
+  const longProse = "We measured the river level every morning from the north bridge and compared each reading with historical averages recorded across the last ten winters.";
+  const html = `<body>
+    <nav><a href="/a">Home</a> <a href="/b">About</a> <a href="/c">Archive</a></nav>
+    <article><p>${longProse} ${longProse}</p><p>${longProse} ${longProse}</p></article>
+    <table><tr><td><a href="/1">One</a></td><td><a href="/2">Two</a></td><td><a href="/3">Three</a></td></tr></table>
+    <footer><p>Copyright 2026 Example Newsroom</p></footer>
+  </body>`;
+  const blocks = extractBlocks(parseHtml(html));
+  const selected = blocks.map((_, i) => i);
+  const scores = blocks.map((b) => (b.tag === "p" && b.context.inArticle ? 0.95 : 0.6));
+  const kept = trimPeripheralEdges(blocks, selected, scores);
+  assert.deepEqual(kept.map((i) => blocks[i].tag), ["p", "p"]);
+
+  const semHtml = `<body>
+    <article><p>${longProse} ${longProse}</p><p>${longProse} ${longProse}</p></article>
+    <table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td><a href="/1">One</a></td><td><a href="/2">Two</a></td><td><a href="/3">Three</a></td></tr></table>
+  </body>`;
+  const semBlocks = extractBlocks(parseHtml(semHtml));
+  const semKept = trimPeripheralEdges(semBlocks, semBlocks.map((_, i) => i), semBlocks.map(() => 0.9));
+  assert.equal(semKept.length, semBlocks.length);
+});
+
+test("opt-in YAML frontmatter quotes control chars and strips credentialed URLs", async () => {
+  const html = readFileSync(new URL("../../../examples/article.html", import.meta.url), "utf8");
+  const plain = await extract(html, { format: "markdown", url: "https://Example.ORG/blog/batched-writes" });
+  assert.ok(!plain.markdown.startsWith("---\n"));
+
+  const withFm = await extract(html, {
+    format: "markdown",
+    frontmatter: true,
+    url: "https://Example.ORG/blog/batched-writes",
+  });
+  assert.ok(withFm.markdown.startsWith("---\n"));
+  assert.match(withFm.markdown, /title: "Why we batched our writes"/);
+  assert.match(withFm.markdown, /author: "Tae Kim"/);
+  assert.match(withFm.markdown, /published: "2026-05-04"/);
+  assert.match(withFm.markdown, /source: "https:\/\/Example\.ORG\/blog\/batched-writes"/);
+  assert.match(withFm.markdown, /domain: "example\.org"/);
+  assert.match(withFm.markdown, /word_count: \d+\n---\n\n/);
+
+  const cred = await extract(html, {
+    format: "markdown",
+    frontmatter: true,
+    url: "https://user:pass@example.org/private",
+  });
+  assert.ok(!cred.markdown.includes("source:"));
+  assert.ok(!cred.markdown.includes("domain:"));
+});

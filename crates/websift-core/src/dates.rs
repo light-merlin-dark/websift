@@ -41,18 +41,18 @@ fn epoch(s: &str) -> Option<String> {
 
 fn month(word: &str) -> Option<u32> {
     Some(match word {
-        "january" | "jan" | "janvier" | "janv" | "januar" | "jänner" | "janeiro" | "gennaio" | "januari" | "enero" | "ene" => 1,
-        "february" | "feb" | "février" | "fevrier" | "févr" | "fevr" | "fév" | "fev" | "februar" | "fevereiro" | "febbraio" | "februari" | "febrero" => 2,
-        "march" | "mar" | "mars" | "märz" | "maerz" | "mrz" | "março" | "maart" | "marzo" => 3,
-        "april" | "apr" | "avril" | "avr" | "aprile" | "abril" => 4,
-        "may" | "mai" | "maio" | "maggio" | "mei" | "mayo" => 5,
-        "june" | "jun" | "juin" | "juni" | "junho" | "giugno" | "junio" => 6,
-        "july" | "jul" | "juillet" | "juil" | "juli" | "julho" | "luglio" | "julio" => 7,
-        "august" | "aug" | "août" | "aout" | "augustus" | "agosto" => 8,
-        "september" | "sept" | "sep" | "septembre" | "setembro" | "settembre" | "septiembre" | "setiembre" => 9,
-        "october" | "oct" | "octobre" | "oktober" | "okt" | "outubro" | "ottobre" | "octubre" => 10,
-        "november" | "nov" | "novembre" | "novembro" | "noviembre" => 11,
-        "december" | "dec" | "décembre" | "decembre" | "déc" | "dezember" | "dez" | "dezembro" | "dicembre" | "diciembre" | "dic" => 12,
+        "january" | "jan" | "janvier" | "janv" | "januar" | "jänner" | "janeiro" | "gennaio" | "januari" | "enero" | "ene" | "січня" | "января" => 1,
+        "february" | "feb" | "février" | "fevrier" | "févr" | "fevr" | "fév" | "fev" | "februar" | "fevereiro" | "febbraio" | "februari" | "febrero" | "лютого" | "февраля" => 2,
+        "march" | "mar" | "mars" | "märz" | "maerz" | "mrz" | "março" | "maart" | "marzo" | "березня" | "марта" => 3,
+        "april" | "apr" | "avril" | "avr" | "aprile" | "abril" | "квітня" | "апреля" => 4,
+        "may" | "mai" | "maio" | "maggio" | "mei" | "mayo" | "травня" | "мая" => 5,
+        "june" | "jun" | "juin" | "juni" | "junho" | "giugno" | "junio" | "червня" | "июня" => 6,
+        "july" | "jul" | "juillet" | "juil" | "juli" | "julho" | "luglio" | "julio" | "липня" | "июля" => 7,
+        "august" | "aug" | "août" | "aout" | "augustus" | "agosto" | "серпня" | "августа" => 8,
+        "september" | "sept" | "sep" | "septembre" | "setembro" | "settembre" | "septiembre" | "setiembre" | "вересня" | "сентября" => 9,
+        "october" | "oct" | "octobre" | "oktober" | "okt" | "outubro" | "ottobre" | "octubre" | "жовтня" | "октября" => 10,
+        "november" | "nov" | "novembre" | "novembro" | "noviembre" | "листопада" | "ноября" => 11,
+        "december" | "dec" | "décembre" | "decembre" | "déc" | "dezember" | "dez" | "dezembro" | "dicembre" | "diciembre" | "dic" | "грудня" | "декабря" => 12,
         _ => return None,
     })
 }
@@ -143,9 +143,22 @@ impl Cursor<'_> {
     }
 
     fn time(&mut self) -> Option<()> {
-        let rest = self.0.trim_start_matches(|c| c == 't' || space(c));
-        (rest.len() < self.0.len()).then_some(())?;
-        self.0 = rest;
+        let hyphen = if let Some(after_dash) = self.0.strip_prefix('-') {
+            let mut probe = Cursor(after_dash);
+            if probe.number(1, 2).is_some() && probe.take(":") && probe.number(2, 2).is_some() {
+                self.0 = after_dash;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !hyphen {
+            let rest = self.0.trim_start_matches(|c| c == 't' || space(c));
+            (rest.len() < self.0.len()).then_some(())?;
+            self.0 = rest;
+        }
         self.number(1, 2)?;
         self.take(":").then_some(())?;
         self.number(2, 2)?;
@@ -282,7 +295,33 @@ fn named_date(c: &mut Cursor<'_>, before: &str) -> Option<(u8, String)> {
     Some((3, iso(c.year(false)?, m, d)?))
 }
 
-/// Return the first valid date in text; retain the written day for zoned dates.
+fn is_effective_date(s: &str, start: usize, end: usize) -> bool {
+    let before = s[..start].trim_end_matches(|c: char| space(c) || matches!(c, ':' | '：'));
+    if before.ends_with("施行日期") || before.ends_with("生效日期") {
+        return true;
+    }
+    let after = s[end..].trim_start_matches(space);
+    let after = after.strip_prefix('起').unwrap_or(after);
+    for kw in ["施行", "生效"] {
+        if let Some(rest) = after.strip_prefix(kw) {
+            if !rest.starts_with("日期") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn month_year(s: &str) -> Option<String> {
+    let mut c = Cursor(s.trim_matches(space));
+    let m = c.named()?;
+    c.spaces().then_some(())?;
+    let y = c.year(false)?;
+    c.0.is_empty().then_some(())?;
+    iso(y, m, 1)
+}
+
+/// Return the first valid non-effective date in text; retain the written day for zoned dates.
 pub fn normalize(s: &str) -> Option<String> {
     let s = s.trim_matches(space);
     if let Some(value) = epoch(s) {
@@ -316,6 +355,9 @@ pub fn normalize(s: &str) -> Option<String> {
             add(c, p, value);
         }
     }
+    if matches.is_empty() {
+        return month_year(&s);
+    }
     // Resolve overlapping formats by priority, then length, then position.
     matches.sort_unstable();
     let mut chosen = std::collections::BTreeMap::<usize, (usize, String)>::new();
@@ -325,7 +367,10 @@ pub fn normalize(s: &str) -> Option<String> {
         }
         chosen.insert(start, (end, value));
     }
-    chosen.into_values().next().map(|(_, value)| value)
+    chosen
+        .into_iter()
+        .find(|&(start, (end, _))| !is_effective_date(&s, start, end))
+        .map(|(_, (_, value))| value)
 }
 
 #[cfg(test)]
@@ -360,5 +405,12 @@ mod tests {
         assert_eq!(normalize("vom 03/04/35").as_deref(), Some("2035-04-03"));
         assert_eq!(normalize("le 03/04/24; updated 2025-01-01").as_deref(), Some("2024-04-03"));
         assert_eq!(normalize("March 3, 2024-05-06").as_deref(), Some("2024-05-06"));
+        assert_eq!(normalize("17 березня 2025").as_deref(), Some("2025-03-17"));
+        assert_eq!(normalize("17 марта 2025").as_deref(), Some("2025-03-17"));
+        assert_eq!(normalize("2025-03-17-14:30:00").as_deref(), Some("2025-03-17"));
+        assert_eq!(normalize("January 2012").as_deref(), Some("2012-01-01"));
+        assert_eq!(normalize("发布日期：2025年7月11日（自2026年2月1日起施行）").as_deref(), Some("2025-07-11"));
+        assert_eq!(normalize("施行日期：2026年2月1日 发布日期：2025年7月11日").as_deref(), Some("2025-07-11"));
+        assert_eq!(normalize("本规定自2026年2月1日起施行。"), None);
     }
 }

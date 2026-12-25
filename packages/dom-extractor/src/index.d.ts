@@ -3,6 +3,7 @@ export interface ExtractOptions {
   mode?: "article" | "main_content";
   format?: "text" | "markdown";
   trace?: boolean;
+  frontmatter?: boolean;
 }
 
 export interface ExtractionTraceBlock {

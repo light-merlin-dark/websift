@@ -16,6 +16,8 @@ const CONTROL_CHAR_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f]/g;
 const ARTICLE_TYPES = new Set([
   "Article", "BlogPosting", "NewsArticle", "TechArticle", "SocialMediaPosting",
   "ScholarlyArticle", "Report", "OpinionNewsArticle", "AnalysisNewsArticle",
+  "AdvertiserContentArticle", "SatiricalArticle", "AskPublicNewsArticle",
+  "BackgroundNewsArticle", "ReportageNewsArticle", "ReviewNewsArticle",
   "LiveBlogPosting", "DiscussionForumPosting", "Posting",
 ]);
 const WEBPAGE_TYPES = new Set(["WebPage", "ItemPage", "CollectionPage"]);
@@ -33,18 +35,19 @@ const TWITTER_AUTHOR_LABEL_RE = /^(?:written\s+by|authors?|by)\s*:?$/i;
 
 const META_PUBLISHED_DATE_KEYS = new Set([
   "article:published_time", "article:published", "og:published_time", "datepublished",
-  "publishdate", "publish_date", "pubdate", "dc.date", "dc.date.issued",
+  "publishdate", "publish_date", "pubdate", "firstpublishedtime", "dc.date", "dc.date.issued",
   "dcterms.created", "dcterms.issued", "datecreated", "published_at",
   "parsely-pub-date", "sailthru.date", "citation_publication_date", "citation_online_date",
 ]);
 const META_MODIFIED_DATE_KEYS = new Set([
   "article:modified_time", "article:modified", "datemodified", "og:updated_time",
-  "og:modified_time", "last-modified", "dcterms.modified", "revised",
+  "og:modified_time", "last-modified", "lastmodifiedtime", "dcterms.modified", "revised",
 ]);
 
 const STRONG_SEP_RE = /\s+(?:\||::|»|·|•)\s+/g;
 const DASH_SEP_RE = /\s+(?:—|–|-)\s+/g;
 const ANY_SEP_RE = /\s+(?:\||::|»|·|•|—|–|-)\s+/g;
+const CJK_UNDERSCORE_SEP_RE = /(?<=\p{Script=Han})_(?=\p{Script=Han})/gu;
 const SITE_INDICATOR_RE =
   /\b(?:blog|engineering|developers?|tech(?:nical|nology)?|talks?|labs?|news|journal|insights|docs|documentation|magazine|press|dev|io)\b|\.(?:com|dev|io|org|net|ai|co)\b/i;
 const NOT_SITE_SUBTITLE_RE =
@@ -143,6 +146,14 @@ export function stripSiteName(title, siteName = null) {
     const right = cleaned.slice(last.index + last[0].length).trim();
     if (left && right && left.split(/\s+/).length >= 3 && looksLikeBrandToken(right)) {
       return left;
+    }
+  }
+  const cjkParts = cleaned.split(CJK_UNDERSCORE_SEP_RE);
+  if (cjkParts.length >= 2) {
+    const first = cjkParts[0].trim();
+    const tail = cjkParts.slice(1).map((p) => p.trim());
+    if (first.length >= 6 && tail.every((p) => p.length > 0 && p.length <= 16)) {
+      return first;
     }
   }
   return cleaned;

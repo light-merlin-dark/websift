@@ -33,7 +33,7 @@ for (const line of readFileSync(dir+'e2e.tsv','utf8').trimEnd().split(/\r?\n/)) 
 cases.push(['table', '<main><h2>Readings</h2><table><tr><th>Station</th><th>Level</th></tr><tr><td>North bridge station</td><td>Three metres above the summer baseline</td></tr><tr><td>South bridge station</td><td>Two metres below the winter baseline</td></tr></table></main>'],
   ['list','<main><h1>Checklist</h1><ul><li>Inspect the <strong>probe</strong> for corrosion before each measurement.</li><li>Record readings in the <a href="/log">field log</a> every morning.</li><li>Return the sensor to its protective case.</li></ul></main>'],
   ['structured','<html><head><script type="application/ld+json">{"@graph":[{"@type":"Person","@id":"#a","name":"T. Park"},{"@type":"NewsArticle","headline":"Field report","author":{"@id":"#a"},"datePublished":"2026-02-03"}]}</script></head><body><article><h1>Field report</h1><p>The river rose again yesterday after heavy rainfall upstream and the station recorded a new monthly high.</p></article></body></html>']);
-const models = [['article',readFileSync(`${pkg}/weights/tiny.bin`)],['main_content',readFileSync('benchmarks/models/tiny-v10c-mc.bin')]];
+const models = [['article',readFileSync(`${pkg}/weights/tiny.bin`)],['main_content',readFileSync('crates/websift-core/weights/tiny-v10c-mc.bin')]];
 const segmenter = new Intl.Segmenter('und',{granularity:'word'});
 const fixtures = [];
 for (const [name,html] of cases) {

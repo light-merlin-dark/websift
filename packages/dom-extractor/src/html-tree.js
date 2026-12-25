@@ -13,7 +13,7 @@ export const VOID_ELEMENTS = new Set([
 ]);
 export const RAW_TEXT_TAGS = new Set(["script", "style"]);
 export const NON_VISIBLE_TAGS = new Set([
-  "head", "script", "style", "noscript", "template", "svg", "canvas", "iframe",
+  "head", "script", "style", "noscript", "template", "svg", "canvas", "iframe", "marquee", "select", "textarea",
 ]);
 export const BLOCK_TAGS = new Set([
   "address", "article", "aside", "blockquote", "body", "caption", "dd", "details",
@@ -67,11 +67,22 @@ const HEAD_SET = new Set(["head"]);
 
 const NO_SPACE_BEFORE = ",.;:!?)]}";
 const NO_SPACE_AFTER = "([{";
+const CJK_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/;
+function needsInlineSpace(prevCh, nextCh) {
+  return (
+    !NO_SPACE_BEFORE.includes(nextCh) &&
+    !NO_SPACE_AFTER.includes(prevCh) &&
+    !CJK_RE.test(prevCh) &&
+    !CJK_RE.test(nextCh)
+  );
+}
 
 const WS_RE = /\s+/g;
 const CAMEL_1_RE = /([A-Z]+)([A-Z][a-z])/g;
 const CAMEL_2_RE = /([a-z0-9])([A-Z])/g;
 const NON_ALNUM_RE = /[^a-zA-Z0-9]+/g;
+const DISPLAY_NONE_RE = /(?:^|;)\s*display\s*:\s*none\s*(?:!important)?\s*(?:;|$)/i;
+const VISIBILITY_HIDDEN_RE = /(?:^|;)\s*visibility\s*:\s*hidden\s*(?:!important)?\s*(?:;|$)/i;
 const HIDDEN_STYLE_RE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important)?\s*(?:;|$)/i;
 const SR_ONLY_CLASS_RE =
   /(?:^|\s)(?:sr[-_]?only|visually[-_]?hidden|screen[-_]?reader[-_]?(?:text|only)|a11y[-_]?hidden|u-visually-hidden|offscreen)(?=\s|$)/i;
@@ -342,7 +353,7 @@ function joinSpacedChunks(chunks) {
     } else {
       const firstCh = collapsed[0];
       const lastCh = prev[prev.length - 1];
-      if (NO_SPACE_BEFORE.includes(firstCh) || NO_SPACE_AFTER.includes(lastCh)) {
+      if (!needsInlineSpace(lastCh, firstCh)) {
         out.push(collapsed);
       } else {
         out.push(" ");
@@ -398,6 +409,11 @@ function directTableRows(table) {
   };
   walk(table);
   return rows;
+}
+
+export function hasTableSemantics(table) {
+  return /^(table|grid|treegrid)$/i.test(table.attrs.role || "") ||
+    !!(table.find("th") || table.find("caption") || table.find("thead"));
 }
 
 function directRowCells(row) {
@@ -660,7 +676,7 @@ export class V2Node {
       if (afterElement) {
         const firstCh = collapsed[0];
         const lastCh = prev[prev.length - 1];
-        if (!NO_SPACE_BEFORE.includes(firstCh) && !NO_SPACE_AFTER.includes(lastCh)) {
+        if (needsInlineSpace(lastCh, firstCh)) {
           parts.push(" ");
         }
       }
@@ -757,7 +773,7 @@ export class V2Node {
             if (!last.endsWith(" ") && !last.endsWith("\n")) {
               const ft = firstVisibleChar(child);
               if (ft !== null) {
-                if (!NO_SPACE_BEFORE.includes(ft) && !NO_SPACE_AFTER.includes(last[last.length - 1])) {
+                if (needsInlineSpace(last[last.length - 1], ft)) {
                   parts.push(" ");
                 }
               }
@@ -782,11 +798,71 @@ export class V2Node {
   }
 }
 
+function hasOwnHiding(node) {
+  const a = node.attrs;
+  if ("hidden" in a) return true;
+  if ((a["aria-hidden"] || "").trim().toLowerCase() === "true") return true;
+  if (a.style && HIDDEN_STYLE_RE.test(a.style)) return true;
+  return false;
+}
+
+function visibleTextLength(node) {
+  let total = 0;
+  const walk = (n) => {
+    for (const ch of n.children) {
+      if (typeof ch === "string") {
+        const s = ch.trim();
+        if (s) total += s.length;
+      } else if (!NON_VISIBLE_TAGS.has(ch.tag) && !ch.context.isHidden) {
+        walk(ch);
+      }
+    }
+  };
+  walk(node);
+  return total;
+}
+
+// A container hidden until the first paint can contain the only prose on
+// the page. Keep independent hiding directives inside it in force.
+function revealAntiFouc(root, visHidden) {
+  let best = null;
+  let bestLen = 0;
+  for (const node of visHidden) {
+    if (node.context.isSrOnly || (!node.find("p") && !node.find("section"))) continue;
+    const len = node.readableText().length;
+    if (len > bestLen) {
+      bestLen = len;
+      best = node;
+    }
+  }
+  if (!best || bestLen < 200) return;
+  const scope = root.find("body") || root;
+  const visibleLen = visibleTextLength(scope);
+  if (visibleLen * 4 >= bestLen) return;
+  const mapped = new Map();
+  const unhide = (n, isRoot) => {
+    if (!isRoot && hasOwnHiding(n)) return;
+    if (n.context.isHidden) {
+      let next = mapped.get(n.context);
+      if (!next) {
+        next = { ...n.context, isHidden: false };
+        mapped.set(n.context, next);
+      }
+      n.context = next;
+    }
+    for (const ch of n.children) {
+      if (typeof ch !== "string") unhide(ch, false);
+    }
+  };
+  unhide(best, true);
+}
+
 export function parseHtml(html) {
   const root = new V2Node("#document", {}, null, 0, 0, DEFAULT_CTX);
   root.index = new Map();
   const stack = [root];
   const classCache = new Map();
+  const visHidden = [];
   let nextId = 1;
 
   const closeTagInScope = (targets, barriers) => {
@@ -804,6 +880,9 @@ export function parseHtml(html) {
     {
       onopentag(name, attribs) {
         const tag = name;
+        // An omitted </head> must not hide following visible body elements.
+        if (stack[stack.length - 1].tag === "head" &&
+            (BLOCK_TAGS.has(tag) || /^(a|img|br|center)$/.test(tag))) stack.pop();
         if (P_CLOSING_TAGS.has(tag)) closeTagInScope(P_SET, P_SCOPE_BARRIERS);
         if (tag === "li") closeTagInScope(LI_SET, LI_SCOPE_BARRIERS);
         else if (tag === "dt" || tag === "dd") closeTagInScope(DT_DD_SET, DL_SCOPE_BARRIERS);
@@ -816,8 +895,21 @@ export function parseHtml(html) {
         else if (tag === "body") closeTagInScope(HEAD_SET, ROOT_BARRIERS);
 
         const parent = stack[stack.length - 1];
-        const ctx = computeElementContext(tag, attribs || {}, parent.context, classCache);
-        const node = new V2Node(tag, attribs || {}, parent, parent.depth + 1, nextId++, ctx);
+        const a = attribs || {};
+        const ctx = computeElementContext(tag, a, parent.context, classCache);
+        const node = new V2Node(tag, a, parent, parent.depth + 1, nextId++, ctx);
+        if (
+          !parent.context.isHidden &&
+          ctx.isHidden &&
+          !("hidden" in a) &&
+          (a["aria-hidden"] || "").trim().toLowerCase() !== "true" &&
+          a.style &&
+          VISIBILITY_HIDDEN_RE.test(a.style) &&
+          !DISPLAY_NONE_RE.test(a.style) &&
+          !/^(?:tabpanel|dialog|menu|tooltip)$/.test((a.role || "").trim().toLowerCase())
+        ) {
+          visHidden.push(node);
+        }
         parent.children.push(node);
         if (indexTags.has(tag)) {
           if (!root.index.has(tag)) root.index.set(tag, [])
@@ -838,7 +930,8 @@ export function parseHtml(html) {
       onclosetag(name, isImplied) {
         if (isImplied) return;
         const tag = name;
-        if (VOID_ELEMENTS.has(tag)) return;
+        // Trailing markup after a stray root close still belongs to the body.
+        if (VOID_ELEMENTS.has(tag) || tag === "body" || tag === "html") return;
         const isRootOrTable = ENDTAG_BARRIERS.has(tag) || TABLE_STRUCTURE_TAGS.has(tag);
         for (let i = stack.length - 1; i >= 1; i -= 1) {
           const curTag = stack[i].tag;
@@ -858,6 +951,7 @@ export function parseHtml(html) {
 
   parser.write(html);
   parser.end();
+  if (visHidden.length > 0) revealAntiFouc(root, visHidden);
   return root;
 }
 
@@ -998,7 +1092,7 @@ function formatInlineRun(items) {
         if (!prev.endsWith(" ") && !prev.endsWith("\n")) {
           const firstCh = sub[0];
           const lastCh = prev[prev.length - 1];
-          if (!NO_SPACE_BEFORE.includes(firstCh) && !NO_SPACE_AFTER.includes(lastCh)) {
+          if (needsInlineSpace(lastCh, firstCh)) {
             parts.push(" ");
           }
         }

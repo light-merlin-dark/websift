@@ -27,6 +27,7 @@ Usage:
 Options:
   --mode <main_content|article>   Extraction mode (default: main_content)
   --format <text|markdown|json>   Output format (default: text)
+  --frontmatter                   Prepend YAML frontmatter to Markdown output
   --url <canonical-url>           Source URL hint when reading file/stdin
   --timeout <ms>                  HTTP fetch timeout in ms (default: 15000)
   --max-bytes <bytes>             Max HTML byte ceiling (default: 8388608)
@@ -46,6 +47,7 @@ function parseArgs(argv) {
     input: null,
     mode: "main_content",
     format: "text",
+    frontmatter: false,
     url: null,
     timeoutMs: 15_000,
     maxBytes: 8 * 1024 * 1024,
@@ -57,6 +59,7 @@ function parseArgs(argv) {
     if (a === "-h" || a === "--help") opts.help = true;
     else if (a === "--mode") opts.mode = argv[++i];
     else if (a === "--format") opts.format = argv[++i];
+    else if (a === "--frontmatter") opts.frontmatter = true;
     else if (a === "--url") opts.url = argv[++i];
     else if (a === "--timeout") opts.timeoutMs = Number(argv[++i]);
     else if (a === "--max-bytes") opts.maxBytes = Number(argv[++i]);
@@ -168,15 +171,16 @@ async function main() {
         url: sourceUrl,
         mode: "main_content",
         format: extractFormat,
+        frontmatter: opts.frontmatter,
       });
       modelLabel = path.basename(weightsPath);
     } else if (opts.weights) {
       throw new Error(`Weights file not found: ${weightsPath}`);
     } else {
-      result = await extract(html, { url: sourceUrl, mode: "main_content", format: extractFormat });
+      result = await extract(html, { url: sourceUrl, mode: "main_content", format: extractFormat, frontmatter: opts.frontmatter });
     }
   } else {
-    result = await extract(html, { url: sourceUrl, mode: "article", format: extractFormat });
+    result = await extract(html, { url: sourceUrl, mode: "article", format: extractFormat, frontmatter: opts.frontmatter });
   }
   const ms = Math.round((performance.now() - t0) * 100) / 100;
 

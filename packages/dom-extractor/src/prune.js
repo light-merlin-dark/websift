@@ -15,9 +15,13 @@ export function trimPage(s) {
     const t = m[2]?.toLowerCase();
     if (!t || t === "script" || t === "style") {
       if (m[1]) continue;
-      const end = t ? "</" + t + ">" : "-->",
-        j = s.indexOf(end, re.lastIndex);
-      if (j < 0) return s;
+      // Match the first closing tag even when the publisher mixes casing.
+      const close = t === "script" ? /<\/script[\t\n\f\r ]*>/gi
+        : t ? /<\/style[\t\n\f\r ]*>/gi : /-->/g;
+      close.lastIndex = re.lastIndex;
+      const match = close.exec(s);
+      if (!match) return s;
+      const j = match.index;
       if (pairs !== null && t === "script" && !tag && !/ld\+json/i.test(m[0])) {
         // The first call can follow the inline definition of the helper.
         const tail = s.slice(Math.max(re.lastIndex, j - 128), j);
@@ -30,7 +34,7 @@ export function trimPage(s) {
           if (pairs.size > 64) pairs = null;
         }
       }
-      re.lastIndex = j + end.length;
+      re.lastIndex = close.lastIndex;
       if (!tag && (!t || !/ld\+json/i.test(m[0]))) {
         out += s.slice(pos, m.index);
         pos = re.lastIndex;
@@ -50,7 +54,10 @@ export function trimPage(s) {
         const section = s.slice(begin, re.lastIndex);
         if (
           /<(?:article|main)\b/i.test(section) ||
-          (t === "form" && section.length > 12000) ||
+          // A print/share wrapper can contain a story and only hidden state.
+          (t === "form" && (section.length > 12000 ||
+            (/<p\b/i.test(section) &&
+             !/<(?:button|textarea|select)\b|<input\b(?![^>]*\btype\s*=\s*(?:"hidden"|'hidden'|hidden(?=[\s/>])))/i.test(section)))) ||
           (t === "footer" && /author|byline|ld\+json/i.test(section))
         )
           out += section;

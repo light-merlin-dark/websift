@@ -16,6 +16,7 @@ import {
 } from "./compact.js";
 import { chooseBlocks, bodyTextOf, renderMarkdown } from "./selection.js";
 import { extractMetadata } from "./metadata.js";
+import { withFrontmatter } from "./frontmatter.js";
 
 function bestIndex(scores, count) {
   let best = 0;
@@ -382,7 +383,8 @@ export function extractWithBundle(html, bundle, options = {}) {
     bodyBlockIds,
   };
   if (options?.format === "markdown") {
-    out.markdown = keptIndices.length ? renderMarkdown(blocks, keptIndices) : bodyText;
+    const md = keptIndices.length ? renderMarkdown(blocks, keptIndices) : bodyText;
+    out.markdown = md && options?.frontmatter ? withFrontmatter(out, url, md) : md;
   }
   if (options?.trace) {
     const bodyIdxSet = new Set(keptIndices);

@@ -24,6 +24,11 @@ export const MONTH_MAP = Object.freeze({
   januari: 1, februari: 2, maart: 3, mei: 5, augustus: 8,
   enero: 1, ene: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7,
   agosto: 8, septiembre: 9, setiembre: 9, octubre: 10, noviembre: 11, diciembre: 12, dic: 12,
+  // Ukrainian and Russian genitive month names after a day number.
+  "січня": 1, "лютого": 2, "березня": 3, "квітня": 4, "травня": 5, "червня": 6,
+  "липня": 7, "серпня": 8, "вересня": 9, "жовтня": 10, "листопада": 11, "грудня": 12,
+  "января": 1, "февраля": 2, "марта": 3, "апреля": 4, "мая": 5, "июня": 6,
+  "июля": 7, "августа": 8, "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12,
 });
 
 const MONTH_ALT = Object.keys(MONTH_MAP)
@@ -39,7 +44,7 @@ const WEEKDAY_OPT =
   "lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\\.?\\s*,?\\s+)?";
 
 const ISO_DATETIME_RE =
-  /(?<![\p{L}\p{N}_./-])(?<y>199\d|20[0-3]\d)-(?<m>\d{1,2})-(?<d>\d{1,2})(?:[T\s]+(?:\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC))?))(?![\p{L}\p{N}_/-])/giu;
+  /(?<![\p{L}\p{N}_./-])(?<y>199\d|20[0-3]\d)-(?<m>\d{1,2})-(?<d>\d{1,2})(?:(?:[T\s]+|-(?=\d{1,2}:\d{2}))(?:\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC))?))(?![\p{L}\p{N}_/-])/giu;
 const ISO_DATE_RE =
   /(?<![\p{L}\p{N}_./:-])(?<y>199\d|20[0-3]\d)(?<sep>[-/])(?<m>\d{1,2})\k<sep>(?<d>\d{1,2})(?!\.\d)(?![\p{L}\p{N}_/-])/gu;
 const DOT_YMD_RE =
@@ -48,6 +53,8 @@ const DOT_DMY_RE =
   /(?<![\p{L}\p{N}_./:-])(?<d>\d{1,2})\.(?<m>\d{1,2})\.(?<y>199\d|20[0-3]\d)(?!\.\d)(?![\p{L}\p{N}_])/gu;
 const FRENCH_LE_DMY_RE =
   /\ble\s+(?<d>\d{1,2})(?<sep>[/. -])(?<m>\d{1,2})\k<sep>(?<y>199\d|20[0-3]\d|\d{2})(?!\.\d)(?![\p{L}\p{N}_/-])/giu;
+// Match only a standalone dateline, never a month mentioned in prose.
+export const MONTH_YEAR_RE = new RegExp(`^(?<mon>${MONTH_ALT})\\.?\\s+(?<y>199\\d|20[0-3]\\d)$`, "iu");
 const MONTH_FIRST_RE = new RegExp(
   `(?<![\\p{L}\\p{N}_])${WEEKDAY_OPT}(?<mon>${MONTH_ALT})\\.?\\s+(?<d>\\d{1,2})(?:st|nd|rd|th|er)?\\.?\\s*(?:,\\s*|\\s+)(?<y>199\\d|20[0-3]\\d)(?!\\d)`,
   "giu"
@@ -68,10 +75,10 @@ const EPOCH_13_RE = /^\d{13}$/;
 const EPOCH_10_RE = /^\d{10}$/;
 
 const PUBLISHED_CUE_RE =
-  /\b(?:published(?:\s+on|\s+at)?|posted(?:\s+on|\s+at)?|written(?:\s+on)?|created(?:\s+on)?|date\s*:|publi[ée](?:\s+le)?|post[ée](?:\s+le)?|ver[öo]ffentlicht(?:\s+am)?|publicado(?:\s+el)?)\b/i;
+  /\b(?:published(?:\s+on|\s+at)?|posted(?:\s+on|\s+at)?|written(?:\s+on)?|created(?:\s+on)?|date\s*:|publi[ée](?:\s+le)?|post[ée](?:\s+le)?|ver[öo]ffentlicht(?:\s+am)?|publicado(?:\s+el)?)\b|发布时间|发布日期|发文日期|公布日期|印发日期|成文日期/i;
 const FRENCH_LE_BEFORE_RE = /\ble\s+$/i;
 const UPDATED_CUE_RE =
-  /\b(?:(?:last\s+)?updated(?:\s+on|\s+at)?|(?:last\s+)?modified(?:\s+on|\s+at)?|(?:last\s+)?edited(?:\s+on|\s+at)?|revised(?:\s+on)?|mis[e]?\s+[àa]\s+jour(?:\s+le)?|aktualisiert(?:\s+am)?|actualizado(?:\s+el)?)\b/i;
+  /\b(?:(?:last\s+)?updated(?:\s+on|\s+at)?|(?:last\s+)?modified(?:\s+on|\s+at)?|(?:last\s+)?edited(?:\s+on|\s+at)?|revised(?:\s+on)?|mis[e]?\s+[àa]\s+jour(?:\s+le)?|aktualisiert(?:\s+am)?|actualizado(?:\s+el)?)\b|更新时间|修改时间|最后更新/i;
 const READING_TIME_RE =
   /\b(?:\d+\s*(?:min(?:ute)?s?)\s*(?:read|to\s+read|reading)|(?:est\.?\s+)?reading\s+time|time\s+to\s+read|temps\s+de\s+lecture)\b/i;
 const PRESS_DATELINE_BEFORE_RE =
@@ -140,43 +147,46 @@ function contextFlags(text, start, end, defaultPublished = false) {
 
 export function extractDateMentionsFromText(text) {
   if (!text) return [];
+  // Reject impossible date syntaxes before entering the Unicode grammars.
+  const slash = text.includes("/"), dot = text.includes("."), dash = text.includes("-");
+  const spelled = /\s/.test(text) && /199\d|20[0-3]\d/.test(text);
   const cands = [];
   const push = (prio, m, iso, kind, ambig = false, defPub = false) => {
     if (iso) cands.push([prio, m.index, m.index + m[0].length, iso, m[0], kind, ambig, defPub]);
   };
 
-  for (const m of text.matchAll(ISO_DATETIME_RE)) {
+  if (dash) for (const m of text.matchAll(ISO_DATETIME_RE)) {
     push(1, m, validateYmd(+m.groups.y, +m.groups.m, +m.groups.d), "iso_datetime");
   }
-  for (const m of text.matchAll(ISO_DATE_RE)) {
+  if (dash || slash) for (const m of text.matchAll(ISO_DATE_RE)) {
     push(2, m, validateYmd(+m.groups.y, +m.groups.m, +m.groups.d), "iso_date");
   }
-  for (const m of text.matchAll(FRENCH_LE_DMY_RE)) {
+  if (/le/i.test(text)) for (const m of text.matchAll(FRENCH_LE_DMY_RE)) {
     const y = expandYear(m.groups.y);
     if (y !== null) push(2, m, validateYmd(y, +m.groups.m, +m.groups.d), "french_le_dmy", false, true);
   }
-  for (const m of text.matchAll(MONTH_FIRST_RE)) {
+  if (spelled) for (const m of text.matchAll(MONTH_FIRST_RE)) {
     const mon = MONTH_MAP[m.groups.mon.toLowerCase()];
     if (mon) push(3, m, validateYmd(+m.groups.y, mon, +m.groups.d), "month_first");
   }
-  for (const m of text.matchAll(DAY_FIRST_RE)) {
+  if (spelled) for (const m of text.matchAll(DAY_FIRST_RE)) {
     const mon = MONTH_MAP[m.groups.mon.toLowerCase()];
     if (mon) push(3, m, validateYmd(+m.groups.y, mon, +m.groups.d), "day_first");
   }
-  for (const m of text.matchAll(YEAR_FIRST_TEXT_RE)) {
+  if (spelled) for (const m of text.matchAll(YEAR_FIRST_TEXT_RE)) {
     const mon = MONTH_MAP[m.groups.mon.toLowerCase()];
     if (mon) push(4, m, validateYmd(+m.groups.y, mon, +m.groups.d), "year_first_text");
   }
-  for (const m of text.matchAll(CJK_YMD_RE)) {
+  if (text.includes("年") || text.includes("년")) for (const m of text.matchAll(CJK_YMD_RE)) {
     push(4, m, validateYmd(+m.groups.y, +m.groups.m, +m.groups.d), "cjk_ymd");
   }
-  for (const m of text.matchAll(DOT_YMD_RE)) {
+  if (dot) for (const m of text.matchAll(DOT_YMD_RE)) {
     push(5, m, validateYmd(+m.groups.y, +m.groups.m, +m.groups.d), "dot_ymd");
   }
-  for (const m of text.matchAll(DOT_DMY_RE)) {
+  if (dot) for (const m of text.matchAll(DOT_DMY_RE)) {
     push(5, m, validateYmd(+m.groups.y, +m.groups.m, +m.groups.d), "dot_dmy");
   }
-  for (const m of text.matchAll(NUMERIC_SLASH_RE)) {
+  if (slash) for (const m of text.matchAll(NUMERIC_SLASH_RE)) {
     const y = expandYear(m.groups.y);
     if (y === null) continue;
     const a = +m.groups.a;
@@ -196,6 +206,11 @@ export function extractDateMentionsFromText(text) {
       }
     }
     push(6, m, iso, "numeric_slash", ambig);
+  }
+
+  if (spelled && !cands.length) {
+    const m = MONTH_YEAR_RE.exec(text.trim());
+    if (m) push(7, m, validateYmd(+m.groups.y, MONTH_MAP[m.groups.mon.toLowerCase()], 1), "month_year");
   }
 
   if (cands.length === 0) return [];
@@ -227,8 +242,15 @@ export function parseDateString(value, { allowEpoch = true } = {}) {
     const ep = parseEpochValue(s);
     if (ep) return ep;
   }
+  // Every supported grammar requires a four-digit year or separated digits.
+  if (!/\d{4}|\d[/. -]\d/.test(s)) return null;
   const mentions = extractDateMentionsFromText(s);
-  return mentions.length > 0 ? mentions[0] : null;
+  // A notice can publish a rule today that takes effect later. Exclude
+  // just the effective date, even when both dates share a dateline.
+  return mentions.find(({ start, end }) =>
+    !/(?:施行|生效)日期[：:\s]*$/.test(s.slice(0, start)) &&
+    !/^\s*起?(?:施行|生效)(?!日期)/.test(s.slice(end))
+  ) ?? null;
 }
 
 export function extractDateFromElement(node) {

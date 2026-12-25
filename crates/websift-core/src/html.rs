@@ -8,7 +8,7 @@ const VOID_ELEMENTS: &[&str] = &[
   "link", "meta", "param", "source", "track", "wbr",
 ];
 const NON_VISIBLE_TAGS: &[&str] = &[
-  "head", "script", "style", "noscript", "template", "svg", "canvas", "iframe",
+  "head", "script", "style", "noscript", "template", "svg", "canvas", "iframe", "marquee", "select", "textarea",
 ];
 const BLOCK_TAGS: &[&str] = &[
   "address", "article", "aside", "blockquote", "body", "caption", "dd", "details",
@@ -429,6 +429,7 @@ pub struct Context {
     pub in_nav: bool,
     pub in_header: bool,
     pub in_footer: bool,
+    pub in_aside: bool,
     pub in_article: bool,
     pub is_hidden: bool,
     pub chrome_class_flags: BTreeSet<String>,
@@ -446,13 +447,15 @@ pub struct Block {
     pub link_word_count: usize,
     pub link_count: usize,
     pub dom_depth: usize,
+    pub parent_id: usize,
+    pub table_semantics: bool,
     pub context: Context,
 }
 
 #[derive(Clone, Debug, Default)]
 struct Node {
     tag: String, attrs: BTreeMap<String, String>, text: String, parent: usize, depth: usize, end: usize, children: Vec<usize>, ctx: Context,
-    code: bool, anchor: bool, skip: bool, block: bool, layout: bool, prose: bool, math: bool, br: bool,
+    code: bool, anchor: bool, skip: bool, block: bool, layout: bool, prose: bool, math: bool, br: bool, sr_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -520,10 +523,122 @@ impl Context {
         self.in_nav &= c.in_nav;
         self.in_header &= c.in_header;
         self.in_footer &= c.in_footer;
+        self.in_aside &= c.in_aside;
         self.in_article &= c.in_article;
         self.is_hidden &= c.is_hidden;
         self.chrome_class_flags.retain(|k|c.chrome_class_flags.contains(k));
         self.extraction_class_flags.retain(|k|c.extraction_class_flags.contains(k));
+    }
+}
+
+fn style_hiding(style: &str) -> (bool, bool) {
+    let mut display_none = false;
+    let mut vis_hidden = false;
+    for s in style.to_ascii_lowercase().split(';') {
+        let Some((k, v)) = s.split_once(':') else { continue };
+        let v = v.trim();
+        match (k.trim(), v.strip_suffix("!important").unwrap_or(v).trim()) {
+            ("display", "none") => display_none = true,
+            ("visibility", "hidden") => vis_hidden = true,
+            _ => {}
+        }
+    }
+    (display_none, vis_hidden)
+}
+
+fn is_sr_only_class(cls: &str) -> bool {
+    let lower = cls.to_ascii_lowercase();
+    for raw in lower.split_whitespace() {
+        let norm = raw.replace('_', "-");
+        if matches!(
+            norm.as_str(),
+            "sr-only" | "sronly" | "visually-hidden" | "visuallyhidden"
+                | "screen-reader-text" | "screen-reader-only" | "screenreadertext" | "screenreaderonly"
+                | "a11y-hidden" | "a11yhidden" | "u-visually-hidden" | "offscreen"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF
+    )
+}
+
+fn needs_inline_space(prev: char, next: char) -> bool {
+    !prev.is_whitespace()
+        && !next.is_whitespace()
+        && !"([{".contains(prev)
+        && !",.;:!?)]}".contains(next)
+        && !is_cjk(prev)
+        && !is_cjk(next)
+}
+
+fn has_own_hiding(node: &Node) -> bool {
+    if node.attrs.contains_key("hidden") || node.a("aria-hidden").trim().eq_ignore_ascii_case("true") {
+        return true;
+    }
+    let (dn, vh) = style_hiding(node.a("style"));
+    dn || vh
+}
+
+fn visible_text_len(d: &Tree, scope: usize) -> usize {
+    let mut total = 0usize;
+    let mut i = scope + 1;
+    let end = d[scope].end;
+    while i < end {
+        let n = &d[i];
+        if n.skip || n.ctx.is_hidden {
+            i = n.end;
+            continue;
+        }
+        if n.tag.is_empty() {
+            let t = n.text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'));
+            if !t.is_empty() {
+                total += t.encode_utf16().count();
+            }
+        }
+        i += 1;
+    }
+    total
+}
+
+fn reveal_anti_fouc(d: &mut Tree, candidates: &[usize]) {
+    let mut best: Option<(usize, usize)> = None;
+    for &idx in candidates {
+        if d[idx].sr_only {
+            continue;
+        }
+        let end = d[idx].end;
+        if !d[idx..end].iter().any(|n| matches!(n.tag(), "p" | "section")) {
+            continue;
+        }
+        let len = readable(d, idx).encode_utf16().count();
+        if best.is_none_or(|(_, bl)| len > bl) {
+            best = Some((idx, len));
+        }
+    }
+    let Some((best_idx, best_len)) = best else { return };
+    if best_len < 200 {
+        return;
+    }
+    let scope = (1..d.len()).find(|&i| d[i].tag == "body").unwrap_or(0);
+    if visible_text_len(d, scope) * 4 >= best_len {
+        return;
+    }
+    let end = d[best_idx].end;
+    let mut i = best_idx;
+    while i < end {
+        if i != best_idx && has_own_hiding(&d[i]) {
+            i = d[i].end;
+            continue;
+        }
+        d[i].ctx.is_hidden = false;
+        i += 1;
     }
 }
 
@@ -535,20 +650,20 @@ impl Node {
         &self.tag
     }
     fn inherit(&mut self, parent: &Node) {
+        let sr_only = parent.sr_only || is_sr_only_class(self.a("class"));
         let t = self.tag();
         let role = self.a("role").trim().to_ascii_lowercase();
         let mut c = parent.ctx.clone();
         c.in_nav |= t == "nav" || role == "navigation";
         c.in_header |= t == "header" || role == "banner";
         c.in_footer |= t == "footer" || role == "contentinfo";
+        c.in_aside |= t == "aside" || role == "complementary";
         c.in_article |= t == "article" || role == "article";
-        c.is_hidden |= self.attrs.contains_key("hidden") || self.a("aria-hidden").trim().eq_ignore_ascii_case("true") || self.a("style").to_ascii_lowercase().split(';').any(|s| {
-            let Some((k, v)) = s.split_once(':') else {
-                return false
-            };
-            let v = v.trim();
-            matches!((k.trim(), v.strip_suffix("!important").unwrap_or(v).trim()), ("display", "none")|("visibility", "hidden"))
-        });
+        let (dn, vh) = style_hiding(self.a("style"));
+        c.is_hidden |= self.attrs.contains_key("hidden")
+            || self.a("aria-hidden").trim().eq_ignore_ascii_case("true")
+            || dn
+            || vh;
         let code = parent.code || CODE_TAGS.contains(&t);
         if !matches!(t, "html"|"body") {
             c.flags(self.a("class"), true, true, code);
@@ -577,6 +692,7 @@ impl Node {
         self.skip = parent.skip || NON_VISIBLE_TAGS.contains(&t);
         self.code = code;
         self.anchor = anchor;
+        self.sr_only = sr_only;
         self.ctx = c;
     }
 }
@@ -695,10 +811,8 @@ pub fn parse_html(mut s: &str) -> Document {
                 break
             };
             s = rest;
-            if !VOID_ELEMENTS.contains(&t) {
-                let barriers: &[&str] = if matches!(t, "html"|"body") {
-                    &[]
-                } else if ENDTAG_BARRIERS.contains(&t) || TABLE_STRUCTURE_TAGS.contains(&t) {
+            if !VOID_ELEMENTS.contains(&t) && !matches!(t, "body" | "html") {
+                let barriers: &[&str] = if ENDTAG_BARRIERS.contains(&t) || TABLE_STRUCTURE_TAGS.contains(&t) {
                     &["html", "body"]
                 } else {
                     ENDTAG_BARRIERS
@@ -712,6 +826,10 @@ pub fn parse_html(mut s: &str) -> Document {
             break
         };
         s = &s[n..];
+        if d[top].tag == "head" && (BLOCK_TAGS.contains(&t) || matches!(t, "a" | "img" | "br" | "center")) {
+            d[top].end = d.len();
+            top = d[top].parent;
+        }
         if P_CLOSING_TAGS.contains(&t) {
             close(&mut d, &mut top, &["p"], P_SCOPE_BARRIERS)
         }
@@ -768,13 +886,38 @@ pub fn parse_html(mut s: &str) -> Document {
         d[p].math |= math;
         d[p].br |= br;
     }
+    let vis_hidden: Vec<usize> = (1..d.len())
+        .filter(|&i| {
+            let n = &d[i];
+            let p = n.parent;
+            if d[p].ctx.is_hidden || !n.ctx.is_hidden {
+                return false;
+            }
+            if n.attrs.contains_key("hidden")
+                || n.a("aria-hidden").trim().eq_ignore_ascii_case("true")
+            {
+                return false;
+            }
+            let (dn, vh) = style_hiding(n.a("style"));
+            if !vh || dn {
+                return false;
+            }
+            !matches!(
+                n.a("role").trim().to_ascii_lowercase().as_str(),
+                "tabpanel" | "dialog" | "menu" | "tooltip"
+            )
+        })
+        .collect();
+    if !vis_hidden.is_empty() {
+        reveal_anti_fouc(&mut d, &vis_hidden);
+    }
     Document(d)
 }
 
 fn append(out: &mut String, s: &str, separate: bool) {
     if separate {
         if let (Some(a), Some(b)) = (out.chars().next_back(), s.chars().next()) {
-            if !a.is_whitespace() && !b.is_whitespace() && !"([{".contains(a) && !",.;:!?)]}".contains(b) {
+            if needs_inline_space(a, b) {
                 out.push(' ')
             }
         }
@@ -904,8 +1047,11 @@ fn render(d: &Tree, root: usize, mode: Mode) -> String {
             } else if READABLE_PARA_BLOCKS.contains(&t) {
                 out.push_str("\n\n")
             } else if prev && !node.code {
-                if let Some(ch) = d[i..node.end].iter().filter(|n|!n.skip).find_map(|n|n.text.trim_start().chars().next()) {
-                    if !",.;:!?)]}".contains(ch) && !out.ends_with([' ', '\n', '(', '[', '{']) {
+                if let (Some(a), Some(b)) = (
+                    out.chars().next_back(),
+                    d[i..node.end].iter().filter(|n| !n.skip).find_map(|n| n.text.trim_start().chars().next()),
+                ) {
+                    if needs_inline_space(a, b) {
                         out.push(' ')
                     }
                 }
@@ -1030,12 +1176,16 @@ fn emit(d: &Tree, i: usize, items: &[usize], tag: &str, text: String, out: &mut 
         p = d[p].parent;
         d[p].a("class").split(|c: char|!c.is_ascii_alphanumeric() && c != '_').any(|s|s.eq_ignore_ascii_case("teaser"))
     });
+    let table_semantics = tag == "table" && (
+        matches!(d[i].a("role").trim().to_ascii_lowercase().as_str(), "table" | "grid" | "treegrid")
+        || d[i..d[i].end].iter().any(|n| matches!(n.tag(), "th" | "caption" | "thead"))
+    );
     out.push((i, Block {
         tag: tag.into(), text, md_inline: render(d, i, Mode::Markdown), rows: if tag == "table" {
             matrix(d, &row_ids(d, i, false))
         } else {
             vec![]
-        }, teaser, word_count, link_word_count: link_word_count.min(word_count), link_count, dom_depth: d[i].depth, context: ctx.unwrap_or_else( || d[i].ctx.clone())
+        }, teaser, word_count, link_word_count: link_word_count.min(word_count), link_count, dom_depth: d[i].depth, parent_id: d[i].parent, table_semantics, context: ctx.unwrap_or_else( || d[i].ctx.clone())
     }));
 }
 
@@ -1062,8 +1212,12 @@ fn inline(d: &Tree, i: usize, mut items: &[usize], prose: bool, out: &mut Vec<(u
                 if sub.is_empty() {
                     continue
                 }
-                if prev && !s.ends_with([' ', '\n', '(', '[', '{']) && !sub.starts_with([',', '.', ';', ':', '!', '?', ')', ']', '}']) {
-                    s.push(' ')
+                if prev {
+                    if let (Some(a), Some(b)) = (s.chars().next_back(), sub.chars().next()) {
+                        if needs_inline_space(a, b) {
+                            s.push(' ')
+                        }
+                    }
                 }
                 s.push_str(&sub);
                 prev = true
@@ -1194,6 +1348,37 @@ mod tests {
     fn deep() {
         let b = extract_blocks(&parse_html(&("<div>".repeat(10000)+"ok")));
         assert_eq!(b[0].dom_depth, 10000);
+    }
+    #[test]
+    fn cjk_inline_and_recovery() {
+        let b = extract_blocks(&parse_html("<p>河流与森林</p><p>河流<strong>与</strong>森林</p><p>阅读 <a href='/'>河流与森林</a> 报告</p>"));
+        assert_eq!(b[0].text, "河流与森林");
+        assert_eq!(b[1].text, "河流与森林");
+        assert_eq!(b[2].text, "阅读 河流与森林 报告");
+
+        let unclosed = extract_blocks(&parse_html("<head><title>River</title><center><p>At station 2 the water stayed calm.</p></center>"));
+        assert_eq!(unclosed.len(), 1);
+        assert!(unclosed[0].text.contains("At station 2"));
+
+        let stray = extract_blocks(&parse_html("<body><p>First.</p></body></html><p>Second.</p>"));
+        assert_eq!(stray.len(), 2);
+        assert_eq!(stray[1].text, "Second.");
+
+        let sentence = "研究团队在不同季节收集了河流的水样，并且记录了降雨前后的变化。";
+        let paras: String = (0..6).map(|i| format!("<p>第{}段，{sentence}{sentence}</p>", i + 1)).collect();
+        let doc = parse_html(&format!("<div style=\"visibility:hidden\">{paras}<div hidden>Private</div><div style=\"display:none\">Closed</div><div aria-hidden=\"true\">Hidden</div></div>"));
+        let divs: Vec<_> = doc.0.iter().filter(|n| n.tag == "div").collect();
+        assert!(!divs[0].ctx.is_hidden);
+        assert!(divs[1..].iter().all(|n| n.ctx.is_hidden));
+
+        for attr in ["hidden", "aria-hidden=\"true\"", "role=\"dialog\"", "role=\"tabpanel\""] {
+            let d = parse_html(&format!("<div {attr} style=\"visibility:hidden\">{paras}</div>"));
+            let first = d.0.iter().find(|n| n.tag == "div").unwrap();
+            assert!(first.ctx.is_hidden, "{attr}");
+        }
+        let d_vis = parse_html(&format!("{paras}<div style=\"visibility:hidden\">{paras}</div>"));
+        let hidden_div = d_vis.0.iter().find(|n| n.tag == "div").unwrap();
+        assert!(hidden_div.ctx.is_hidden);
     }
 }
 

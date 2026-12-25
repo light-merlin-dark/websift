@@ -41,7 +41,7 @@ function parseOpts(options = {}) {
   if (format !== "text" && format !== "markdown") {
     throw new ExtractError("invalidInput", `invalid format: ${format}`);
   }
-  return { url, mode, format, trace: Boolean(options?.trace) };
+  return { url, mode, format, trace: Boolean(options?.trace), frontmatter: Boolean(options?.frontmatter) };
 }
 
 export async function extract(html, options = {}) {
